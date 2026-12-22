@@ -9,8 +9,13 @@
 //! the window, and looks for the tools it runs there, and gives that
 //! `PATH` to them. A shell that fails or takes too long leaves the
 //! browser's own `PATH` with the folders tools are most often installed
-//! in. On Windows, programs get the user's `PATH` whatever starts them:
-//! the browser's own is the one.
+//! in.
+//!
+//! On Windows a program gets the `PATH` of the one that starts it, which
+//! may be as it was days ago: a tool installed since, such as Node.js, is
+//! not on it. So the one the system has now, for the computer and for the
+//! user, is read too, each time: a tool installed while the browser runs
+//! is found at once.
 
 use std::{
     borrow::Cow,
@@ -40,8 +45,16 @@ pub fn start_reading() {
 /// The `PATH` tools are looked for on and run with. Waits for the shell's
 /// answer, a few seconds at most: not to be called from the window's
 /// thread.
-pub fn path() -> &'static OsStr {
-    PATH.get_or_init(read)
+pub fn path() -> Cow<'static, OsStr> {
+    if cfg!(windows) {
+        return Cow::Owned(read());
+    }
+    Cow::Borrowed(PATH.get_or_init(read))
+}
+
+/// Whether the `PATH` is known whole: what is not on it is not there.
+pub fn is_known() -> bool {
+    cfg!(windows) || PATH.get().is_some()
 }
 
 /// The `PATH` as it is known now, without waiting for the shell: its
@@ -56,16 +69,92 @@ pub fn path_now() -> Cow<'static, OsStr> {
 
 /// Gives `path` to `command`, for the programs it starts to be found as
 /// the user's shell finds them: `node`, for a tool that is a script run by
-/// it. On Windows the command keeps the browser's own.
+/// it.
 pub fn give(command: &mut std::process::Command, path: &OsStr) {
-    if !cfg!(windows) {
-        command.env("PATH", path);
-    }
+    command.env("PATH", path);
 }
 
 #[cfg(windows)]
 fn read() -> OsString {
-    std::env::var_os("PATH").unwrap_or_default()
+    let own = std::env::var_os("PATH").unwrap_or_default();
+    let system = registry::paths();
+    let under = |variable: &str, folder: &str| {
+        std::env::var_os(variable).map(|at| std::path::PathBuf::from(at).join(folder))
+    };
+    // Where Node.js and what npm installs are most often.
+    let usual = [
+        under("ProgramFiles", "nodejs"),
+        under("LOCALAPPDATA", r"mise\shims"),
+        under("USERPROFILE", r".volta\bin"),
+        under("APPDATA", "npm"),
+    ];
+    let given = std::iter::once(own.as_os_str())
+        .chain(system.iter().map(OsString::as_os_str))
+        .flat_map(std::env::split_paths);
+    joined(given.chain(usual.into_iter().flatten()))
+}
+
+#[cfg(windows)]
+mod registry {
+    //! The `PATH` as the system has it now.
+
+    use std::{
+        ffi::{OsStr, OsString},
+        os::windows::ffi::{OsStrExt as _, OsStringExt as _},
+        ptr,
+    };
+    use windows_sys::Win32::{
+        Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS},
+        System::Registry::{
+            HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW,
+        },
+    };
+
+    /// The computer's, then the user's.
+    pub fn paths() -> Vec<OsString> {
+        let machine = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment";
+        [
+            (HKEY_LOCAL_MACHINE, machine),
+            (HKEY_CURRENT_USER, "Environment"),
+        ]
+        .into_iter()
+        .filter_map(|(root, key)| read(root, key))
+        .collect()
+    }
+
+    /// The value `Path` of `key`, the variables it names replaced.
+    fn read(root: HKEY, key: &str) -> Option<OsString> {
+        let wide =
+            |text: &str| -> Vec<u16> { OsStr::new(text).encode_wide().chain(Some(0)).collect() };
+        let (key, name) = (wide(key), wide("Path"));
+        let mut buffer = vec![0u16; 4096];
+        loop {
+            let mut size = (buffer.len() * 2) as u32;
+            // SAFETY: the strings end with a nul, and the buffer is as
+            // large as the size says.
+            let status = unsafe {
+                RegGetValueW(
+                    root,
+                    key.as_ptr(),
+                    name.as_ptr(),
+                    RRF_RT_REG_SZ,
+                    ptr::null_mut(),
+                    buffer.as_mut_ptr().cast(),
+                    &mut size,
+                )
+            };
+            match status {
+                ERROR_SUCCESS => break,
+                // An environment variable is no longer than 32767.
+                ERROR_MORE_DATA if buffer.len() < 1 << 17 => {
+                    buffer.resize(buffer.len() * 2, 0);
+                }
+                _ => return None,
+            }
+        }
+        let length = buffer.iter().position(|&unit| unit == 0)?;
+        Some(OsString::from_wide(&buffer[..length]))
+    }
 }
 
 #[cfg(windows)]
@@ -117,12 +206,17 @@ fn merged(shell: Option<&OsStr>, own: Option<&OsStr>, home: Option<&std::path::P
             Some(under) => home.map(|home| home.join(under)),
             None => Some(PathBuf::from(folder)),
         });
-    let mut folders: Vec<PathBuf> = Vec::new();
     let given = [shell, own]
         .into_iter()
         .flatten()
         .flat_map(std::env::split_paths);
-    for folder in given.chain(usual) {
+    joined(given.chain(usual))
+}
+
+/// The `PATH` of `given`, each folder once, in that order.
+fn joined(given: impl Iterator<Item = std::path::PathBuf>) -> OsString {
+    let mut folders: Vec<std::path::PathBuf> = Vec::new();
+    for folder in given {
         // An empty folder in a PATH means the current one: not where a
         // tool is to be found from a browser. One with the separator in
         // its name, under an odd home, cannot be in a PATH at all.
@@ -310,7 +404,20 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn on_windows_the_browsers_own_path_is_the_one() {
-        assert_eq!(path(), std::env::var_os("PATH").unwrap_or_default());
+    fn on_windows_the_path_has_the_browsers_own_then_what_the_system_has_now() {
+        let own = std::env::var_os("PATH").unwrap_or_default();
+        let found = folders(&path());
+        let first = folders(&own)
+            .into_iter()
+            .find(|f| !f.as_os_str().is_empty());
+        assert_eq!(found.first(), first.as_ref());
+        let system: Vec<PathBuf> = registry::paths().iter().flat_map(|p| folders(p)).collect();
+        // Every Windows has its own folders there, the variables replaced.
+        assert!(!system.is_empty());
+        for folder in system.iter().filter(|f| !f.as_os_str().is_empty()) {
+            assert!(found.contains(folder), "{} is missing", folder.display());
+        }
+        let root = PathBuf::from(std::env::var_os("SystemRoot").expect("a system folder"));
+        assert!(system.iter().any(|folder| folder.starts_with(&root)));
     }
 }

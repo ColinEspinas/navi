@@ -90,7 +90,7 @@ pub fn check_status(kind: AgentKind, command: &[OsString], time: Duration) -> Op
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    crate::user_path::give(&mut run, crate::user_path::path());
+    crate::user_path::give(&mut run, &crate::user_path::path());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
@@ -178,7 +178,7 @@ pub fn run_quietly(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    crate::user_path::give(&mut run, crate::user_path::path());
+    crate::user_path::give(&mut run, &crate::user_path::path());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
@@ -205,7 +205,10 @@ pub fn run_quietly(
     for output in outputs {
         let (told, last) = (told.clone(), last.clone());
         readers.push(std::thread::spawn(move || {
-            for line in BufReader::new(output).lines().map_while(Result::ok) {
+            // As bytes: a program of Windows' speaks in the console's own
+            // letters, which are not UTF-8.
+            for line in BufReader::new(output).split(b'\n').map_while(Result::ok) {
+                let line = String::from_utf8_lossy(&line);
                 if let Some(page) = page_in(&line) {
                     let _ = told.unbounded_send(Heard::Page(page));
                 }

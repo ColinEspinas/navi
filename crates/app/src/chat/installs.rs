@@ -11,20 +11,10 @@ use super::agents::{
 use engine::Engine;
 use futures::{StreamExt as _, channel::mpsc};
 use gpui::{Context, EventEmitter};
-use std::{
-    collections::HashMap,
-    path::PathBuf,
-    rc::Rc,
-    sync::OnceLock,
-    time::{Duration, Instant},
-};
+use std::{collections::HashMap, path::PathBuf, rc::Rc, sync::OnceLock, time::Duration};
 
 /// How long an agent may take to say whether it is signed in.
 const STATUS_TIME: Duration = Duration::from_secs(20);
-
-/// A sign-in that ends this soon, failed, without having named its page,
-/// needed a terminal: it is run in one.
-const NEEDED_A_TERMINAL: Duration = Duration::from_secs(3);
 
 /// What is known of the models an agent offers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -398,6 +388,12 @@ impl Installs {
             ));
             return;
         };
+        if let Some(why) = install::lacks_node(&program) {
+            self.sign_in_problems.insert(kind, why.to_string());
+            cx.emit(InstallsEvent::SignInFailed(kind, why.to_string()));
+            cx.notify();
+            return;
+        }
         let Some(how) = sign_in::how(kind, &program, logins) else {
             cx.emit(InstallsEvent::SignInFailed(kind, kind.signed_out()));
             return;
@@ -431,7 +427,6 @@ impl Installs {
         log::info!("agents: {} signs in, with no window", kind.name());
         self.signing_in.insert(kind, quiet);
         cx.notify();
-        let started = Instant::now();
         cx.spawn(async move |installs, cx| {
             let mut named_page = false;
             while let Some(heard) = heard.next().await {
@@ -444,23 +439,16 @@ impl Installs {
                             named_page = true;
                         }
                         Heard::Ended { signed_in, said } => {
-                            installs.signing_in.remove(&kind);
+                            // Stopped by the user, it is no longer there.
+                            let stopped = installs.signing_in.remove(&kind).is_none();
                             if signed_in {
                                 log::info!("agents: {} is signed in", kind.name());
                                 installs.signed_in.insert(kind, true);
                                 cx.emit(InstallsEvent::SignedIn(kind));
-                            } else if !named_page && started.elapsed() < NEEDED_A_TERMINAL {
-                                // It wanted a terminal to ask in.
-                                log::info!("agents: {}'s sign-in needs a terminal", kind.name());
-                                if let Err(error) = sign_in::open_terminal(&command) {
-                                    cx.emit(InstallsEvent::SignInFailed(
-                                        kind,
-                                        format!("A terminal couldn't be opened: {error}."),
-                                    ));
-                                }
-                            } else if !said.is_empty() {
+                            } else if !stopped {
                                 log::warn!("agents: {} wasn't signed in: {said}", kind.name());
                                 let why = format!("{} wasn't signed in. {said}", kind.name());
+                                let why = why.trim_end().to_string();
                                 installs.sign_in_problems.insert(kind, why.clone());
                                 cx.emit(InstallsEvent::SignInFailed(kind, why));
                             }

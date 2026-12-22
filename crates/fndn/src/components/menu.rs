@@ -602,6 +602,7 @@ impl Menu {
 
 impl RenderOnce for Menu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let shrinks = self.trigger.shrinks;
         let part =
             |name: &'static str| ElementId::NamedChild(Arc::new(self.id.clone()), name.into());
         let open = window.use_keyed_state(part("open"), cx, |_, _| false);
@@ -778,7 +779,11 @@ impl RenderOnce for Menu {
         div()
             .id(self.id.clone())
             .relative()
-            .flex_none()
+            // As its button does, it gives up width or keeps it.
+            .map(|menu| match shrinks {
+                true => menu.flex().flex_shrink_1().min_w_0(),
+                false => menu.flex_none(),
+            })
             // The button has the keys: those it makes nothing of come here.
             .on_key_down(button_keys)
             .child(trigger)

@@ -706,6 +706,9 @@ impl Chat {
         let Some(program) = kind.find() else {
             return Err(format!("{} isn't installed on this computer.", kind.name()));
         };
+        if let Some(why) = agents::install::lacks_node(&program) {
+            return Err(why.into());
+        }
         let browser = self.browser.read(cx);
         let folder = browser
             .mods()
