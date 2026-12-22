@@ -48,6 +48,10 @@ use std::{
 /// How often Bitwarden is fetched from its server again, while unlocked.
 const SYNC_EVERY: Duration = Duration::from_secs(10 * 60);
 
+/// How many logins a form that names no one is compared with: each is asked
+/// of its manager.
+const MOST_COMPARED: usize = 5;
+
 /// Where a manager stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
@@ -853,12 +857,20 @@ impl Passwords {
     /// What to offer the user who signed in to a page at `origin` with
     /// `username` and `password`. A manager that has a login under that
     /// name is asked for its password, to tell whether it changed: the
-    /// browser compares, and drops it.
+    /// browser compares, and drops it. `current` is the password it takes the
+    /// place of, in a form that changes it.
+    ///
+    /// A form that names no one is most often one to change a password, or
+    /// to give it again. The login it is about is the one that has the
+    /// current password, then the one last filled there, then the only one
+    /// there is. When none is known it is offered as a new login, whose name
+    /// the user gives: better than changing the wrong one.
     pub fn offer(
         &mut self,
         origin: &LoginOrigin,
         username: &str,
         password: Secret,
+        current: Option<Secret>,
         cx: &mut Context<Self>,
     ) -> Task<Offer> {
         let destinations: Vec<ManagerId> = ManagerId::ALL
@@ -881,15 +893,24 @@ impl Passwords {
         {
             return Task::ready(Offer::Nothing);
         }
-        let kept = ManagerId::ALL
+        let last = self.filled.last_on(origin).cloned();
+        let mut about: Vec<Entry> = ManagerId::ALL
             .iter()
             .flat_map(|id| &self.side(*id).entries)
-            .find(|entry| {
-                entry.username == username
+            .filter(|entry| {
+                (username.is_empty() || entry.username == username)
                     && entry.matching(origin) == browser_core::passwords::origin::Match::Exact
             })
-            .cloned();
-        let Some(kept) = kept else {
+            .cloned()
+            .collect();
+        if username.is_empty() {
+            about.retain(|entry| Some(entry) != last.as_ref());
+            let known = last.is_some() || about.len() == 1;
+            about.splice(0..0, last);
+            about.truncate(MOST_COMPARED);
+            return self.offer_nameless(about, known, destinations, password, current, cx);
+        }
+        let Some(kept) = about.into_iter().next() else {
             return Task::ready(Offer::Save(destinations));
         };
         let revealing = self.reveal(&kept, cx);
@@ -905,6 +926,96 @@ impl Passwords {
                 }
             }
         })
+    }
+
+    /// [`Passwords::offer`], for a form that names no one: `about` are the
+    /// logins it may be about, the likeliest first, and `known` says that
+    /// the first is it when no password tells.
+    fn offer_nameless(
+        &mut self,
+        about: Vec<Entry>,
+        known: bool,
+        destinations: Vec<ManagerId>,
+        password: Secret,
+        current: Option<Secret>,
+        cx: &mut Context<Self>,
+    ) -> Task<Offer> {
+        cx.spawn(
+            async move |passwords: WeakEntity<Self>, cx: &mut AsyncApp| {
+                let mut unread = false;
+                for entry in &about {
+                    let Ok(revealing) =
+                        passwords.update(cx, |passwords, cx| passwords.reveal(entry, cx))
+                    else {
+                        return Offer::Nothing;
+                    };
+                    match revealing.await {
+                        Ok(revealed) if revealed.password == password => return Offer::Nothing,
+                        Ok(revealed) if Some(&revealed.password) == current.as_ref() => {
+                            return Offer::Update(entry.clone());
+                        }
+                        Ok(_) => {}
+                        Err(problem) => {
+                            log::info!("a login was not compared with the one sent: {problem}");
+                            unread = true;
+                        }
+                    }
+                }
+                match about.into_iter().next() {
+                    Some(_) if unread => Offer::Nothing,
+                    Some(entry) if known => Offer::Update(entry),
+                    _ => Offer::Save(destinations),
+                }
+            },
+        )
+    }
+
+    /// Whether a password made for a form can be kept: the logins on this
+    /// device are open.
+    pub fn keeps_drafts(&self) -> bool {
+        self.local_store.is_some()
+    }
+
+    /// Keeps `password`, made for a form at `origin`, on this device until
+    /// it is saved with a login: a site that fails, or a page that goes,
+    /// does not lose it. In place of the draft `replacing` when there is one.
+    pub fn keep_draft(
+        &self,
+        replacing: Option<String>,
+        origin: &LoginOrigin,
+        username: &str,
+        password: Secret,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Draft, Problem>> {
+        let Some(store) = self.local_store.clone() else {
+            return Task::ready(Err(Problem::Refused(
+                "The logins on this device can't be opened now.".into(),
+            )));
+        };
+        let (origin, username) = (origin.clone(), username.to_string());
+        cx.background_executor().spawn(async move {
+            store.keep_draft(replacing.as_deref(), &origin, &username, &password)
+        })
+    }
+
+    /// The passwords made for forms of the site of `page` and saved with no
+    /// login, the latest first.
+    pub fn drafts_for(&self, page: &LoginOrigin) -> Vec<Draft> {
+        let mut drafts = self
+            .local_store
+            .as_ref()
+            .map(|store| store.drafts())
+            .unwrap_or_default();
+        drafts.retain(|draft| draft.origin == *page);
+        drafts
+    }
+
+    /// The draft that has `password` for `origin`.
+    pub fn draft_with(&self, origin: &LoginOrigin, password: &Secret) -> Option<String> {
+        let drafts = self.drafts_for(origin).into_iter();
+        drafts
+            .map(|draft| draft.id)
+            .find(|id| self.draft_password(id).as_ref() == Some(password))
     }
 
     /// Saves a login in `to`, away from the window.

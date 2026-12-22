@@ -80,6 +80,8 @@ mod links;
 pub use links::LeadsOut;
 mod local_files;
 pub use local_files::{Answer as LocalAnswer, LocalFile};
+#[cfg(test)]
+mod login_fields;
 mod login_forms;
 mod logins;
 #[cfg(target_os = "macos")]
@@ -795,6 +797,19 @@ pub struct LoginFrame {
     pub origin: String,
 }
 
+/// What a field asks of a new password, as its page says it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NewPasswordAsks {
+    /// The name typed in the form by then; empty for none.
+    pub username: String,
+    /// Its rules, in the format of the `passwordrules` attribute.
+    pub rules: String,
+    /// Rules in the same format that its `pattern` was found to take.
+    pub pattern: String,
+    pub min_length: Option<usize>,
+    pub max_length: Option<usize>,
+}
+
 /// A field of a form, as its page describes it: what the engine tells of
 /// the fields of a form the user went into, never what is in them, for the
 /// shell to read what each asks for. Every text is cut to 200 characters.
@@ -1338,16 +1353,42 @@ pub enum PageEvent {
         /// the page, in the units [`Pointed::at`] is in.
         bounds: Rect,
     },
+    /// The user went into a field for a new password, in a form to sign up
+    /// or to change one, with a press or a key, and it is empty: see
+    /// [`Engine::fill_strong_password`] for what may follow.
+    NewPasswordFieldEntered {
+        at: LoginFrame,
+        asks: NewPasswordAsks,
+        /// Where the field is, as [`PageEvent::LoginFieldEntered`] says.
+        bounds: Rect,
+    },
+    /// The user is in the field [`Engine::fill_strong_password`] filled: they
+    /// came back to it, or changed what it holds. The name is the one in
+    /// the form, empty when it has none.
+    StrongPasswordHeld {
+        at: LoginFrame,
+        login: Credentials,
+        bounds: Rect,
+    },
+    /// The user gave their name to a site that asks for the password after
+    /// it, in another form.
+    UsernameGiven {
+        at: LoginFrame,
+        name: String,
+    },
     /// The field told by [`PageEvent::LoginFieldEntered`] is no longer
     /// where it was, or the user left it.
     LoginFieldLeft,
-    /// The user signed in to a page, or to a frame of it, with a name and a
-    /// password: they sent a form with a password, or the form went once
-    /// they pressed to send it. What was given is in `login`; nothing of it
-    /// is kept by the engine.
+    /// The user signed in to a page, or to a frame of it, signed up or
+    /// changed their password, and the site took it: the form went, or
+    /// another document came that does not ask for the same again and is
+    /// no error. What was given is in `login`, and in `current` the password
+    /// it takes the place of, in a form that changes it; nothing of it is
+    /// kept by the engine.
     SignedIn {
         at: LoginFrame,
         login: Credentials,
+        current: Option<Credentials>,
     },
     /// The user went into a field of a form that may ask for an address or
     /// a card, in the page or in a frame of it, with a press or a key: the
@@ -2295,6 +2336,17 @@ impl Engine {
     /// only for what the user chose.
     pub fn fill_code(&self, page: PageId, at: &LoginFrame, code: String) {
         backend::ask(backend::Op::FillCode(page, at.clone(), code));
+    }
+
+    /// Writes `password` in the field for a new password the user was last
+    /// in, in the frame `at` names, and in the one that asks for it again,
+    /// as if typed. Checked as [`Engine::fill_login`] is.
+    pub fn fill_strong_password(&self, page: PageId, at: &LoginFrame, password: String) {
+        let login = Credentials {
+            name: String::new(),
+            password,
+        };
+        backend::ask(backend::Op::FillStrongPassword(page, at.clone(), login));
     }
 
     /// Fills the form the user was last in, in the frame `at` names, with

@@ -908,9 +908,11 @@ version see the [README](../README.md); for how it is built, see
   under it warns when it would be sent without encryption. The keys are in
   the prompt when it comes: Tab goes from the name to the password and on
   to the buttons, Enter signs in, Escape gives nothing, and `Alt+Shift+A`
-  hands the keys to the page and back. Nothing given there is kept between
-  runs, and the site asks again after a restart: the saved passwords below
-  are for the sign-in forms of pages.
+  hands the keys to the page and back. The logins saved for the site are
+  listed over the fields: a press, or Down, Up and Enter from a field,
+  writes one in them, and the user signs in. Once the site takes what was
+  given, it is offered to be saved as from a page (see Passwords). A proxy
+  has no logins, and what it was given is not kept between runs.
 - What a page says and asks through the browser (`alert`, `confirm`,
   `prompt`, and the question before a page with unsaved work is left or
   reloaded) is put to the user in a prompt of the browser's own, over that
@@ -1038,9 +1040,11 @@ and Navi's own is used.
   address (SHA-1, SHA-256 or SHA-512, 6 to 8 digits, any period); codes
   counted by use (HOTP) and Steam's are not supported. The page shows the
   code of the moment and the seconds left, to copy. When the user goes into
-  a field that asks for a code (`autocomplete="one-time-code"`, or a field
-  named like one, with no password in its form, and not a card's), the
-  list under it offers the logins of its origin that may have a code; the
+  a field that asks for a code (`autocomplete="one-time-code"`, a field
+  named like one, with no password in its form, and not a card's, or a row
+  of 4 to 8 boxes of one character that says it is for one or takes digits
+  and says nothing else), the list under it offers the codes ("Code for
+  ada") of the logins of its origin that may have one; the
   one chosen has its code made, or asked of its manager (`op item get
   --otp`, `bw get totp`), and written in the field as typing would, or one
   digit a box in a row of boxes of one character. "Fill password" does the
@@ -1062,18 +1066,41 @@ and Navi's own is used.
   The command "Fill password" (`fill-password`, `Ctrl+Shift+L` as in
   Bitwarden) fills the field the user was last in with the one login there
   is, or opens the list. A page that has its own use for the key keeps it.
+- Strong passwords: in an empty field for a new password (`autocomplete=
+  "new-password"`, or a form that signs up or changes a password), the list
+  offers one, shown whole, and "Suggest another". It has the form Safari's
+  have: 20 characters, three groups of six with a capital and a digit, 71
+  bits; or the strongest the site takes, from its `passwordrules`, then
+  Apple's list of what sites ask (`vendor/password-manager-resources`), then
+  its `pattern`, and always its `minlength` and `maxlength`. It is kept
+  encrypted on this device before it is written in the page, in the field
+  that asks for it again too, and as the user edits it there. One whose form
+  failed, or that the user did not save, is offered as "Unsaved password" on
+  the site for 30 days, then dropped; saving the login of the same name
+  drops it too. None is offered in a private tab, on a site never
+  saved on, or with "Offer to save passwords" off.
+- A sign-in in two steps: the name is filled on the first page, and the
+  password on the second. The name given is remembered for five minutes in
+  its tab, for the logins of the same site: its login comes first in the
+  second list, and what is saved has it.
 - Logins match by the origin the browser saw the form at (scheme, host and
   port), never by what the page says it is. Those kept for other hosts of
   the same site (`accounts.example.com` for `example.com`, as the public
   suffix list says) are offered apart, and never filled but by the user's
   choice. A login kept for HTTPS is never offered on plain HTTP.
-- Saving: when the user signs in to a page with a password (a form with a
-  password is sent, or the form goes once they pressed to send it), a
-  prompt over the page's corner offers to save it in the manager, naming
+- Saving: when the user signs in, signs up or changes a password, and the
+  site takes it, a prompt over the page's corner offers to save it in the manager, naming
   it ("1Password · Private"), with a choice between the two when both are
-  connected. When the manager has a login under the same name for the
+  connected. The site took it when the form goes from the page, or when the
+  next page is no error (HTTP 400 and up) and does not ask for the same
+  again; a password it refuses is not offered. The name and the password
+  can be changed in the prompt first: a press puts the keys in it, or
+  `Alt+Shift+A`; Enter saves, and Escape gives them back to the page. When
+  the manager has a login under the same name for the
   origin, Navi asks it for the password, compares, and offers to update the
-  login when it changed. A login Navi just filled is never offered again.
+  login when it changed. A form with no name, as most that change a
+  password, is about the login that has the current password typed there,
+  then the one last filled on the site, then the only one. A login Navi just filled is never offered again.
   1Password items with a passkey are not updated: the user is told to
   update them in 1Password, as its tool would drop the passkey. The prompt
   saves on this device when no manager is connected, and offers the places

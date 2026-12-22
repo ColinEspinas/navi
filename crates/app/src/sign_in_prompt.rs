@@ -13,25 +13,37 @@
 //! The password is hidden as it is typed, and kept nowhere: the prompt and
 //! what it holds are let go once it is answered.
 //!
+//! The logins saved for the server are listed over the fields. The one the
+//! user chooses, with a press or with Down, Up and Enter from a field, is
+//! written in the fields, and they sign in: Chrome fills them by itself, but
+//! nothing here is given that the user did not choose.
+//!
 //! What the server calls what it protects is not shown. Any server may say
 //! anything there, and it would stand under the name of the site as if the
 //! browser said it.
 
+use crate::{login_list::described, passwords::Passwords};
+use browser_core::passwords::{LoginOrigin, manager::Entry, manager::Offered};
 use engine::Credentials;
 use fndn::{
     ActiveTheme as _, Button, ButtonSize, ButtonVariant, CardBody, CardFooter, CardHeader,
-    Elevated as _, Field, InputGroup, PasswordInput, Shape, TextField, elevation, tokens,
+    Elevated as _, Field, GlideList, Icon, IconName, InputGroup, OptionRow, PasswordInput, Shape,
+    TextField, TextFieldEvent, elevation, tokens,
 };
 use gpui::{
     App, AppContext as _, Bounds, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
     Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement as _, Pixels, Render, SharedString, Styled as _, Window, canvas, div, px,
+    ParentElement as _, Pixels, Render, SharedString, Styled as _, Window, canvas, div,
+    prelude::FluentBuilder as _, px,
 };
 use std::rc::Rc;
 
 const WIDTH: f32 = 320.;
 /// The radius of the prompt's corners.
 pub const RADIUS: f32 = tokens::RADIUS_CARD;
+
+/// How many logins show before the list of them scrolls.
+const ROWS: f32 = 4.;
 
 /// Told where the prompt is in the window each time it is drawn.
 pub type BoundsHandler = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>;
@@ -67,6 +79,15 @@ impl Asked {
         }
     }
 
+    /// The address of the server, for the logins it has. None for a proxy.
+    pub fn address(&self) -> Option<String> {
+        if self.proxy || self.host.is_empty() {
+            return None;
+        }
+        let scheme = if self.unencrypted { "http" } else { "https" };
+        Some(format!("{scheme}://{}", self.site()))
+    }
+
     /// The header: who asks comes first, as it is what the answer depends
     /// on.
     fn title(&self) -> String {
@@ -80,6 +101,8 @@ impl Asked {
 }
 
 pub enum SignInPromptEvent {
+    /// The user chose this login: it is to be written in the fields.
+    Chose(Entry),
     /// The user answered: with who they are, or with nothing.
     Answered(Option<Credentials>),
     /// The pointer was pressed in the prompt: the keys are for it again.
@@ -157,6 +180,10 @@ fn act(part: Part, key: &str, shift: bool) -> Option<Act> {
 
 pub struct SignInPrompt {
     asked: Asked,
+    /// Where the logins listed come from, and the origin they are of.
+    logins: Option<(Entity<Passwords>, LoginOrigin)>,
+    /// The login the arrows are on.
+    highlighted: Option<usize>,
     name: Entity<TextField>,
     password: Entity<TextField>,
     /// What has the keys while they are in the name, and in the password.
@@ -181,6 +208,7 @@ impl SignInPrompt {
     /// page under it leaves the pointer to it there.
     pub fn new(
         asked: Asked,
+        logins: Option<(Entity<Passwords>, LoginOrigin)>,
         shortcut: Option<SharedString>,
         on_bounds: BoundsHandler,
         window: &mut Window,
@@ -196,8 +224,22 @@ impl SignInPrompt {
         }
         // The button that shows the password says what it would do next.
         cx.observe(&password, |_, _, cx| cx.notify()).detach();
+        // Typing is for the fields: Enter signs in with what they hold.
+        for field in [&name, &password] {
+            cx.subscribe(field, |prompt, _, _: &TextFieldEvent, cx| {
+                prompt.highlighted = None;
+                cx.notify();
+            })
+            .detach();
+        }
+        // The logins come as their managers list them.
+        if let Some((passwords, _)) = &logins {
+            cx.observe(passwords, |_, _, cx| cx.notify()).detach();
+        }
         Self {
             asked,
+            logins,
+            highlighted: None,
             name,
             password,
             name_focus,
@@ -234,6 +276,37 @@ impl SignInPrompt {
             Some(self.on)
         } else {
             None
+        }
+    }
+
+    /// The logins listed.
+    fn offered(&self, cx: &App) -> Vec<Offered> {
+        self.logins
+            .as_ref()
+            .map(|(passwords, origin)| passwords.read(cx).offered(origin).0)
+            .unwrap_or_default()
+    }
+
+    /// Writes the login the user chose in the fields. The keys go to the
+    /// password: Enter signs in.
+    pub fn fill(
+        &mut self,
+        name: &str,
+        password: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.name
+            .update(cx, |field, cx| field.set_text(name.to_string(), cx));
+        self.password
+            .update(cx, |field, cx| field.set_text(password.to_string(), cx));
+        self.highlighted = None;
+        self.go_to(Part::Password, window, cx);
+    }
+
+    fn choose(&mut self, row: usize, cx: &mut Context<Self>) {
+        if let Some(login) = self.offered(cx).into_iter().nth(row) {
+            cx.emit(SignInPromptEvent::Chose(login.entry));
         }
     }
 
@@ -275,7 +348,35 @@ impl SignInPrompt {
         let Some(part) = self.part(window) else {
             return;
         };
-        let Some(act) = act(part, keys.key.as_str(), held.shift) else {
+        if matches!(part, Part::Name | Part::Password) {
+            let rows = self.offered(cx).len();
+            let on = self.highlighted.filter(|row| *row < rows);
+            match (keys.key.as_str(), on) {
+                ("down", _) if rows > 0 => {
+                    self.highlighted = Some(on.map_or(0, |row| (row + 1) % rows));
+                }
+                ("up", _) if rows > 0 => {
+                    self.highlighted = Some(on.map_or(rows - 1, |row| (row + rows - 1) % rows));
+                }
+                ("enter", Some(row)) => self.choose(row, cx),
+                _ => return self.act_on(part, event, window, cx),
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        self.act_on(part, event, window, cx);
+    }
+
+    fn act_on(
+        &mut self,
+        part: Part,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let keys = &event.keystroke;
+        let Some(act) = act(part, keys.key.as_str(), keys.modifiers.shift) else {
             return;
         };
         cx.stop_propagation();
@@ -306,6 +407,41 @@ impl Render for SignInPrompt {
         }
         let on_bounds = self.on_bounds.clone();
         let header = CardHeader::new(self.asked.title());
+        let offered = self.offered(cx);
+        let highlighted = self.highlighted.filter(|row| *row < offered.len());
+        let logins = (!offered.is_empty()).then(|| {
+            let prompt = cx.weak_entity();
+            let mut list = GlideList::new("sign-in-logins", px(OptionRow::HEIGHT_MD))
+                .radius(px(OptionRow::RADIUS))
+                .max_height(px(OptionRow::HEIGHT_MD * ROWS))
+                .highlighted(highlighted)
+                .on_point(move |row, _, cx| {
+                    let _ = prompt.update(cx, |prompt, cx| {
+                        prompt.highlighted = Some(row);
+                        cx.notify();
+                    });
+                });
+            for (at, login) in offered.iter().enumerate() {
+                let name = match login.entry.username.as_str() {
+                    "" => "No username".to_string(),
+                    name => name.to_string(),
+                };
+                let row = OptionRow::new(("sign-in-login", at), name)
+                    .height(OptionRow::HEIGHT_MD)
+                    .leading(Icon::new(IconName::User).size(px(14.)))
+                    .description(described(login))
+                    .description_stays()
+                    .on_click(
+                        cx.listener(move |prompt, _: &ClickEvent, _, cx| prompt.choose(at, cx)),
+                    );
+                list = list.row(("sign-in-login-slot", at), row);
+            }
+            // The text of the rows stands in line with the fields' edge.
+            div()
+                .mx(px(-tokens::SPACE_2))
+                .mt(px(-tokens::SPACE_2))
+                .child(list)
+        });
         let password = Field::new(
             "sign-in-password-label",
             "Password",
@@ -355,6 +491,7 @@ impl Render for SignInPrompt {
                         .flex()
                         .flex_col()
                         .gap(px(tokens::SPACE_3))
+                        .when_some(logins, |body, logins| body.child(logins))
                         .child(
                             Field::new(
                                 "sign-in-name-label",
@@ -545,5 +682,27 @@ mod tests {
             Some(Act::GoTo(Part::Cancel))
         );
         assert_eq!(act(Part::Reveal, "right", false), None);
+    }
+
+    #[test]
+    fn the_logins_are_those_of_the_origin_that_asks() {
+        let address = |host, port, proxy, unencrypted| {
+            let address = asked(host, port, proxy, unencrypted).address()?;
+            Some(LoginOrigin::of(&address)?.to_string())
+        };
+        assert_eq!(
+            address("example.org", 443, false, false).as_deref(),
+            Some("https://example.org")
+        );
+        assert_eq!(
+            address("localhost", 8080, false, true).as_deref(),
+            Some("http://localhost:8080")
+        );
+        assert_eq!(
+            address("::1", 8080, false, true).as_deref(),
+            Some("http://[::1]:8080")
+        );
+        // A proxy is on the way to every site, and is none.
+        assert_eq!(address("proxy.example", 3128, true, true), None);
     }
 }
