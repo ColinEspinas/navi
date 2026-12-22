@@ -89,6 +89,7 @@ mod mac;
 mod media;
 mod menu_keys;
 mod notifications;
+mod passkeys;
 mod playing;
 mod privacy;
 mod renderer;
@@ -810,6 +811,21 @@ pub struct NewPasswordAsks {
     pub max_length: Option<usize>,
 }
 
+/// A passkey that can answer what a page asks for while its login field is
+/// used. See [`Engine::read_passkeys`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Passkey {
+    /// Names it to [`Engine::use_passkey`], for the request it is told for.
+    pub id: String,
+    /// The account's name, as the site gave it. May be empty.
+    pub user_name: String,
+    /// The person's name. Often empty: macOS does not keep it.
+    pub display_name: String,
+    /// Where it is kept, in Chromium's words and language: "From iCloud
+    /// Keychain", "Windows Hello".
+    pub kept_in: String,
+}
+
 /// A field of a form, as its page describes it: what the engine tells of
 /// the fields of a form the user went into, never what is in them, for the
 /// shell to read what each asks for. Every text is cut to 200 characters.
@@ -1379,6 +1395,14 @@ pub enum PageEvent {
     /// The field told by [`PageEvent::LoginFieldEntered`] is no longer
     /// where it was, or the user left it.
     LoginFieldLeft,
+    /// What [`Engine::read_passkeys`] asked of the frame `at`. None when no
+    /// request for a passkey waits there, or its passkeys are still being
+    /// looked for: told again once they come. An empty list is a request
+    /// that waits all the same: a passkey of another device can answer it.
+    Passkeys {
+        at: LoginFrame,
+        passkeys: Option<Vec<Passkey>>,
+    },
     /// The user signed in to a page, or to a frame of it, signed up or
     /// changed their password, and the site took it: the form went, or
     /// another document came that does not ask for the same again and is
@@ -2327,6 +2351,34 @@ impl Engine {
     /// by itself.
     pub fn fill_login(&self, page: PageId, at: &LoginFrame, login: Credentials) {
         backend::ask(backend::Op::FillLogin(page, at.clone(), login));
+    }
+
+    /// Whether passkeys can be listed under a login field, as this CEF tells
+    /// them. Without it, Chromium's own popup lists them.
+    pub fn lists_passkeys() -> bool {
+        passkeys::available()
+    }
+
+    /// Has the passkeys the document in the frame `at` asks for, for the
+    /// user to choose one under its login field, told as
+    /// [`PageEvent::Passkeys`]. From the first time on, Chromium's own popup
+    /// lists none.
+    pub fn read_passkeys(&self, page: PageId, at: &LoginFrame) {
+        backend::ask(backend::Op::ReadPasskeys(page, at.clone()));
+    }
+
+    /// Signs in to the frame `at` with the passkey `id`, one that was told
+    /// for it: the system then asks the user for their finger or their code.
+    /// Nothing is done when the page no longer waits for it. To be asked only
+    /// for what the user chose.
+    pub fn use_passkey(&self, page: PageId, at: &LoginFrame, id: String) {
+        backend::ask(backend::Op::UsePasskey(page, at.clone(), Some(id)));
+    }
+
+    /// Signs in to the frame `at` with a passkey of a phone or a security
+    /// key: Chromium's dialog opens over the page, with a code to scan.
+    pub fn use_passkey_elsewhere(&self, page: PageId, at: &LoginFrame) {
+        backend::ask(backend::Op::UsePasskey(page, at.clone(), None));
     }
 
     /// Writes `code` in the field of one-time codes the user was last in,

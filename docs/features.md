@@ -1121,7 +1121,16 @@ and Navi's own is used.
   sign in by itself, and its `Login Data` file stays empty.
 - No mod can reach the passwords. An extension of a password manager can
   be added (see Extensions), and then reads the pages as it does in Chrome.
-- Passkeys are left to the sites and the system: Navi adds nothing to them.
+- Passkeys: a page may ask for one, as in Chrome, and the questions about
+  it are Chromium's own dialogs over the page. An extension that keeps
+  passkeys, as password managers' do, answers the page in its place. On
+  macOS the passkeys of the system (iCloud Keychain, and the managers turned
+  on in System Settings) are not reached: the system keeps them for browsers
+  Apple approved, and Navi is not one yet (see [Releasing](releasing.md)),
+  so a site is told that this computer has no passkeys of its own. On
+  Windows the system's own window (Windows Hello) asks; this is untested.
+  The passkeys a page offers under its login field are listed by Chromium,
+  apart from Navi's list of logins.
 
 ## Addresses and cards
 

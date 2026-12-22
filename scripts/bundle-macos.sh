@@ -119,7 +119,7 @@ plist() {
     <key>NSLocationUsageDescription</key>
     <string>A site you allowed asks where you are.</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
-    <string>A site you allowed asks to use Bluetooth devices.</string>
+    <string>Finds your phone nearby when you sign in with a passkey it keeps, and the devices a site you allowed asks for.</string>
 $role_keys
 </dict>
 </plist>
