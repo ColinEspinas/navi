@@ -229,7 +229,7 @@ struct Kept {
     previewed: bool,
     /// The row the pointer is on.
     pointed: Option<Row>,
-    /// The spaces between folders, as last drawn.
+    /// The spaces around folders, as last drawn.
     spaces: Vec<tab_drag::Space>,
 }
 
@@ -889,7 +889,7 @@ impl RenderOnce for Sidebar {
             .map(|row| (row.item.pinned(), row.presence))
             .collect();
         let Rows { mut tops, rule } = rows(&drawn);
-        let folder_spaces =
+        let (folder_spaces, space_after) =
             sidebar_folders::spaces(tabs.iter().map(|row| (&row.item, row.presence)));
         space_out(&mut tops, &folder_spaces);
         // A tab that joined a folder or a group, or left one, travels to
@@ -919,7 +919,7 @@ impl RenderOnce for Sidebar {
         // A drag moves the rows itself where it lands them.
         let along_timing = level_timing.unless(drag.is_travelling());
         let mut settled_tops = settled_places(&tabs, rule.map(|(row, _)| row));
-        let settled_spaces = sidebar_folders::spaces(tabs.iter().map(|row| {
+        let (settled_spaces, _) = sidebar_folders::spaces(tabs.iter().map(|row| {
             let there = row.presence >= 1. || row.leaving;
             (&row.item, if there { 1. } else { 0. })
         }));
@@ -1016,7 +1016,7 @@ impl RenderOnce for Sidebar {
         let place = active_row.map(|(row, (tab, top))| {
             // The last tab brings the row under it along: the list is
             // then at its end, where it reads as whole.
-            let under = if row == last { PITCH } else { 0. };
+            let under = if row == last { space_after + PITCH } else { 0. };
             (*top, ROW_HEIGHT * tab.presence + under)
         });
         // The room is known once the list was drawn: until then the tab
@@ -1307,7 +1307,11 @@ impl RenderOnce for Sidebar {
         kept.update(cx, |kept, _| {
             kept.previewed = preview.is_some();
             kept.washed = washed;
-            kept.spaces = drawn_spaces;
+            // While the rows show what letting the carried tab go would
+            // make, where it lands is told by where they were before.
+            if preview.is_none() {
+                kept.spaces = drawn_spaces;
+            }
             kept.places = places
                 .into_iter()
                 .zip(&leaving_rows)
@@ -1322,13 +1326,18 @@ impl RenderOnce for Sidebar {
             tabs_at.is_some_and(|at| matches!(blocks.get(at + 1), Some(Block::NewTab)));
         let mut new_tab_row = Some(new_tab_row);
         let list = match new_tab_row.take_if(|_| new_tab_in_list) {
-            Some(new_tab_row) => list.row("new-tab-slot", new_tab_row),
+            Some(new_tab_row) => list.space(px(space_after)).row("new-tab-slot", new_tab_row),
             None => list,
         };
         // Room that pushes what follows to the foot leaves the list only
         // the room its tabs need.
         let spaced = blocks.iter().any(|block| matches!(block, Block::Spacer));
-        let rows_end = rows_end + if new_tab_in_list { PITCH } else { 0. };
+        let rows_end = rows_end
+            + if new_tab_in_list {
+                space_after + PITCH
+            } else {
+                0.
+            };
         // Past the rows, the other button asks for the sidebar's menu.
         let beside_rows = {
             let (scroll, on_intent) = (scroll.clone(), on_intent.clone());
