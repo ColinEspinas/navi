@@ -18,12 +18,12 @@ use browser_core::{
 };
 use fndn::{
     ActiveTheme as _, AlertDialog, Button, ButtonSize, ButtonVariant, Card, CardBody, EmptyState,
-    EmptyStateSize, IconName, InputGroup, PageHeader, Shape, TextField, TextFieldEvent, tokens,
+    IconName, InputGroup, PageHeader, Shape, TextField, TextFieldEvent, tokens,
 };
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
 const SITE_ICON: f32 = 16.;
@@ -142,7 +142,6 @@ impl ArchivePage {
             })
             .min_w_0()
             .truncate()
-            .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
             .hover(|name| name.underline())
             .on_click(self.send(ArchiveAsk::Restore(tab.id)))
@@ -187,12 +186,13 @@ impl ArchivePage {
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .gap(px(tokens::SPACE_1))
+                            // The two lines of a setting's row.
+                            .gap(px(2.))
                             .child(name)
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(tokens::TEXT_XS))
+                                    .text_size(px(tokens::TEXT_SM))
                                     .text_color(colors.ink_2)
                                     .child(about),
                             ),
@@ -266,18 +266,9 @@ impl Render for ArchivePage {
             } else {
                 ("No tabs match", "Try another word.")
             };
-            children.push(
-                Card::new()
-                    .child(
-                        CardBody::new().child(
-                            EmptyState::new(title)
-                                .hint(hint)
-                                .icon(IconName::Stack)
-                                .size(EmptyStateSize::Block),
-                        ),
-                    )
-                    .into_any_element(),
-            );
+            children.push(built_in_page::empty(
+                EmptyState::new(title).hint(hint).icon(IconName::Stack),
+            ));
         }
         for day in &days {
             let last = day.tabs.len() - 1;
