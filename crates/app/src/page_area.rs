@@ -2,7 +2,8 @@
 //!
 //! A site's page is drawn by the engine, under the shell: this element
 //! draws nothing where the page shows, tells the shell where that is, and
-//! draws what goes over the page: its rounded corners, its loading line. A
+//! draws what goes over the page: its rounded corners, its edge, its
+//! loading line. A
 //! built-in page is drawn here, by the shell, in the same place and shape,
 //! and so is what the shell says in place of a page that has nothing to
 //! show.
@@ -24,6 +25,9 @@ use gpui::{
 use std::rc::Rc;
 
 pub(crate) const RADIUS: f32 = tokens::RADIUS_CARD;
+
+/// How wide the line around the page is.
+const EDGE: f32 = 1.;
 
 /// How far from the page's top what floats over its corner stands: as far
 /// as the page is from the shell around it.
@@ -233,7 +237,10 @@ impl RenderOnce for PageArea {
             Content::BuiltIn(_) => colors.page,
             _ => colors.surface,
         };
-        match self.content {
+        // A page has any colour, the window's own included: a line tells
+        // where it ends. The whole window and a card have their own edge.
+        let edged = !self.whole && card.is_none();
+        let area = match self.content {
             Content::Page {
                 tab,
                 view,
@@ -252,7 +259,7 @@ impl RenderOnce for PageArea {
                 // rounds the page itself, and the corners drawn over it are
                 // as see-through as the canvas around them: what is drawn
                 // over the page under them is rounded or kept out of them.
-                let cornered = !self.whole && card.is_none();
+                let cornered = edged;
                 let see_through = cornered && crate::material::blurred(cx);
                 // The cover lifts off the page when the page is there. It is
                 // there at once when the area moves: the page is not.
@@ -294,7 +301,7 @@ impl RenderOnce for PageArea {
                 .child(
                     div()
                         .absolute()
-                        .top_0()
+                        .top(px(if edged { EDGE } else { 0. }))
                         .left(px(if see_through { RADIUS } else { 0. }))
                         .right(px(if see_through { RADIUS } else { 0. }))
                         .child(ProgressLine::new(key("page-progress"), progress)),
@@ -391,8 +398,22 @@ impl RenderOnce for PageArea {
                 }
                 .children(notice.and_then(|notice| told(notice, key, 0., window, cx)))
             }
-        }
+        };
+        area.when(edged, |area| area.child(edge(colors.line)))
     }
+}
+
+/// The line along the inside of the page's edge, where the ring of a split's
+/// focused pane is drawn over it. It is solid: on Windows the page is
+/// another window under this one, and a line that let it through would
+/// glare on a display in HDR. It takes no pointer.
+fn edge(color: Rgba) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(px(RADIUS))
+        .border(px(EDGE))
+        .border_color(color)
 }
 
 /// What the shell draws in the page's place: a sheet joined to the shell
