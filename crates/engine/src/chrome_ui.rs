@@ -32,11 +32,25 @@ pub(crate) const PREFERENCES: &[(&str, Setting<'static>)] = &[
     ("translate.enabled", Setting::Flag(false)),
     // Chrome's own password manager is kept off with the privacy
     // preferences, which every profile is given.
-    // Printing asks the system's own dialog, as for a page in Alloy's
-    // style, and not Chrome's preview over the page
-    // (chrome/common/pref_names.h, `kPrintPreviewDisabled`).
-    ("printing.print_preview_disabled", Setting::Flag(true)),
 ];
+
+/// The switch that has printing ask the system's own dialog, as for a page
+/// in Alloy's style, and not Chrome's preview over the page
+/// (chrome/common/chrome_switches.h, `kDisablePrintPreview`).
+///
+/// Chromium has a preference for it too, `printing.print_preview_disabled`,
+/// which the switch sets in every profile. The preference alone is not
+/// enough: CEF tells a page's renderer whether there is a preview before it
+/// looks at the profile. A page that printed by itself, as many do when
+/// given the key that prints, then had the preview opened over it, which the
+/// preference kept from loading: an error page that took the keyboard.
+///
+/// On Windows the system's dialog runs a message loop of its own on the
+/// thread that asks for it: on this one, inside `do_message_loop_work`, no
+/// page is heard until it closes. The patch `win_system_print_dialog_oop` of
+/// our CEF has another process ask for it. On macOS Chromium opens it from
+/// the main run loop, outside that call.
+pub(crate) const NO_PRINT_PREVIEW: &str = "disable-print-preview";
 
 /// Chrome's commands that zoom a page in, back to its size and out:
 /// `IDC_ZOOM_PLUS`, `IDC_ZOOM_NORMAL` and `IDC_ZOOM_MINUS` in the
