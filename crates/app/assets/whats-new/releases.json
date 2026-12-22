@@ -2,16 +2,46 @@
   "releases": [
     {
       "version": "0.4.0",
-      "draft": true,
-      "headline": "A sidebar that keeps up with you",
-      "text": "Folders with a mark of their own, spaces under two fingers, and a chat with the coding agent you already use.",
+      "date": "2026-12-22",
+      "headline": "Your passwords, and a sidebar that keeps up with you",
+      "text": "Logins kept on your computer, folders with a mark of their own, spaces under two fingers, and a chat with the coding agent you already use.",
       "features": [
         {
           "title": "Folders and groups with a mark of their own",
-          "text": "Click a folder’s icon to give it another one and a colour, and to rename it in place. To make a folder, hold a tab over another: the sidebar shows what you’ll get before you let go. Groups work the same way.",
+          "text": "Click a folder’s icon to give it another one and a colour, and to rename it in place. Drag a folder by its row, with all it holds. To make a new one, hold a tab over another: the sidebar shows what you’ll get before you let go. Groups work the same way.",
           "image": "folders.webp",
           "layout": "hero",
           "ground": "dusk"
+        },
+        {
+          "title": "Passwords, kept on your computer",
+          "text": "Save your logins encrypted on this device, with no other app. Click a sign-in field to fill one, then its one-time code on the next page. On a site that takes passkeys, the same list lets you use one from your phone or a security key. Bitwarden and 1Password still work too.",
+          "image": "passwords.webp",
+          "layout": "beside",
+          "ground": "sea",
+          "bleed": true
+        },
+        {
+          "title": "A check on your passwords",
+          "text": "The Passwords page points out the weak ones, those used twice and those found in a breach, and takes you to change them. Import your logins from another browser or manager, and export them whenever you like.",
+          "image": "health.webp",
+          "layout": "beside",
+          "ground": "meadow",
+          "bleed": true
+        },
+        {
+          "title": "A translucent window",
+          "text": "Let your wallpaper show through the window’s frame, softly blurred. Turn it on in Settings › Appearance, and pick how much tint covers it.",
+          "image": "glass.webp",
+          "layout": "wide"
+        },
+        {
+          "title": "Search with an image",
+          "text": "Drop or paste a picture in the command bar, add words if you like, and press Enter. Pictures in a page have it in their right-click menu. Settings has a new Search tab, with every engine and your own.",
+          "image": "search.webp",
+          "layout": "beside",
+          "ground": "dawn",
+          "bleed": true
         },
         {
           "title": "Swipe between spaces",
@@ -26,7 +56,7 @@
           "text": "The chat runs on Claude Code, Codex, Gemini CLI or opencode, or on your Claude API key. Install one and sign in from Settings › Agents. Keep several chats open, each with its own agent, model and effort.",
           "image": "agents.webp",
           "layout": "beside",
-          "ground": "dawn",
+          "ground": "dusk",
           "bleed": true
         },
         {
@@ -40,38 +70,39 @@
           "title": "Downloads, redesigned",
           "text": "The button beside the address opens a card with your latest files. Pause, resume or open them there, or see them all on their own page.",
           "image": "downloads.webp",
-          "ground": "plain",
+          "ground": "dawn",
           "bleed": true
         },
         {
-          "title": "Passwords kept on your computer",
-          "text": "Keep your logins without another app.",
-          "layout": "wide",
-          "waits_for": "the local password manager"
-        },
-        {
           "title": "Pinned extensions",
-          "text": "Pin the extensions you use most beside the puzzle button. Their icons and badges change as they do in Chrome."
+          "text": "Pin the extensions you use most beside the puzzle button. Their icons and badges change as they do in Chrome.",
+          "image": "extensions.webp",
+          "ground": "sea",
+          "bleed": true
         },
         {
           "title": "Back to the active tab",
-          "text": "Scroll far down the sidebar and a small pill shows where your tab went. Click it to go back."
-        },
-        {
-          "title": "Shortcuts in every menu",
-          "text": "Menus show the keys of each action, as you set them in the settings."
+          "text": "Scroll far down the sidebar and a small pill shows where your tab went. Click it to go back.",
+          "image": "active.webp",
+          "ground": "dusk",
+          "bleed": true
         }
       ],
       "changes": [
+        "Unread counts stand out, on pinned tabs, favorites and closed folders.",
+        "Menus show the keys of each action, as you set them in the settings.",
+        "Sites are offered strong passwords that fit their rules, and deleted logins can be restored for 30 days.",
+        "Copy a picture from a page with a right-click.",
         "On a Mac, videos in H.264 and sound in AAC now play.",
         "On a Mac, pages run faster.",
-        "F6 goes from one part of the window to the next on a Mac too, whatever the keyboard.",
-        "The find bar, the extensions list and the bar at the top can be used with the keyboard alone.",
-        "Shift+Enter on a link opens it in a peek.",
-        "On a Mac, ⇧⌘J opens the downloads.",
+        "On a Mac, ⌘Q quits whatever has the keyboard, and a page that hangs no longer holds it up. ⇧⌘W closes the window, and ⇧⌘J opens the downloads.",
+        "Settings, history, welcome and the browser’s other pages share one look, and a thin line shows where a page ends.",
         "Right-click menus are light or dark as the browser is.",
+        "The find bar, the extensions list and the bar at the top can be used with the keyboard alone, and F6 goes from one part of the window to the next on a Mac too.",
+        "Shift+Enter on a link opens it in a peek.",
         "Claude helpers can run on an agent and a model of their own.",
-        "The first space of a new profile is called Space 1."
+        "The first space of a new profile is called Space 1.",
+        "Many small fixes: sidebar rows line up, focus rings show whole, extension popups fit their window, and files dragged from Finder open."
       ]
     },
     {
