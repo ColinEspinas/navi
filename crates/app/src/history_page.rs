@@ -5,16 +5,16 @@
 //! copy of the history as the shell last gave it. It changes nothing itself:
 //! it tells the shell what the user asked for.
 
-use crate::built_in_page::{COLUMN_MARGIN, COLUMN_WIDTH};
+use crate::built_in_page;
 use crate::site_icons::{self, SiteIcons};
 use browser_core::{
     History, address,
     calendar::{Clock, Period},
 };
 use fndn::{
-    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Card, CardBody, Column, EmptyState,
-    EmptyStateSize, Icon, IconName, InputGroup, Menu, MenuItem, PageHeader, Select, Shape, Table,
-    TextField, TextFieldEvent, tokens,
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Card, CardBody, Column, EmptyState, Icon,
+    IconName, InputGroup, Menu, MenuItem, PageHeader, Select, Shape, Table, TextField,
+    TextFieldEvent, tokens,
 };
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FontWeight, Image,
@@ -330,12 +330,11 @@ impl Render for HistoryPage {
             } else {
                 ("No pages match", "Try another search or time range.")
             };
-            // What stands where the list would be: fndn's empty state.
-            EmptyState::new(title)
-                .hint(hint)
-                .icon(IconName::MagnifyingGlass)
-                .size(EmptyStateSize::Block)
-                .into_any_element()
+            built_in_page::empty(
+                EmptyState::new(title)
+                    .hint(hint)
+                    .icon(IconName::MagnifyingGlass),
+            )
         } else {
             let (rows, page) = (self.rows.clone(), page.clone());
             Table::new("history-table")
@@ -357,28 +356,11 @@ impl Render for HistoryPage {
         let looking = !self.search.read(cx).text().trim().is_empty();
         let closed = (!self.closed.is_empty() && !looking).then(|| self.closed_card(window, cx));
 
-        div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .size_full()
-            .text_size(px(tokens::TEXT_MD))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .w(px(COLUMN_WIDTH))
-                    .max_w_full()
-                    .h_full()
-                    .min_h_0()
-                    .px(px(COLUMN_MARGIN))
-                    .py(px(32.))
-                    .gap(px(tokens::SPACE_4))
-                    .child(header)
-                    .children(closed)
-                    .child(filters)
-                    .child(list),
-            )
+        let mut children = vec![header.into_any_element()];
+        children.extend(closed);
+        children.push(filters.into_any_element());
+        children.push(list);
+        built_in_page::still_column(children)
     }
 }
 

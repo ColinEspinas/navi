@@ -32,17 +32,11 @@ use fndn::{
     tokens,
 };
 use gpui::{
-    AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, FontWeight, IntoElement, ParentElement as _, RenderOnce, SharedString,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use std::sync::Arc;
 
-/// How wide the column of the page is: room for the four layouts side by
-/// side in the card, and no wider, so that a step reads at a glance.
-const COLUMN_WIDTH: f32 = 600.;
-/// The room above the markers.
-const TOP: f32 = 48.;
 /// The markers of the steps, as fndn's: a 24px circle, the rail through
 /// their middle.
 const MARKER: f32 = 24.;
@@ -594,48 +588,25 @@ impl RenderOnce for WelcomePage {
                 .text_color(colors.ink_3)
                 .child("Passwords stay in your password manager: connect it in Passwords.")
         });
-        let scroll = gpui::ScrollHandle::new();
-        div()
-            .id("welcome")
-            .track_scroll(&scroll)
+        // The steps stand a little apart from the header they lead to.
+        let markers = div().pb(px(tokens::SPACE_2)).child(markers);
+        let step = div()
+            .relative()
+            .top(px(rise))
+            .opacity(shown)
             .flex()
             .flex_col()
-            .items_center()
-            .size_full()
-            .overflow_y_scroll()
-            // The darker ground the settings' cards stand on.
-            // In the page's shape: over a see-through frame a square corner
-            // shows.
-            .rounded(px(crate::page_area::RADIUS))
-            .bg(colors.page)
-            .text_size(px(tokens::TEXT_MD))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_none()
-                    .w(px(COLUMN_WIDTH + 2. * built_in_page::COLUMN_MARGIN))
-                    .max_w_full()
-                    .px(px(built_in_page::COLUMN_MARGIN))
-                    .pt(px(TOP))
-                    .pb(px(32.))
-                    .gap(px(tokens::SPACE_6))
-                    .child(markers)
-                    .child(
-                        div()
-                            .relative()
-                            .top(px(rise))
-                            .opacity(shown)
-                            .flex()
-                            .flex_col()
-                            .gap(px(tokens::SPACE_4))
-                            .child(header)
-                            .child(card)
-                            .children(note),
-                    ),
-            )
-            // The control the keys go to is brought into view.
-            .child(fndn::focus::keep_in_view(&scroll))
+            .gap(px(built_in_page::COLUMN_GAP))
+            .child(header)
+            .child(card)
+            .children(note);
+        built_in_page::column(
+            window,
+            cx,
+            // Each step opens at its top.
+            ("welcome", self.entered),
+            vec![markers.into_any_element(), step.into_any_element()],
+        )
     }
 }
 

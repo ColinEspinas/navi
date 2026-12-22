@@ -2,7 +2,8 @@
 //!
 //! A site's page is drawn by the engine, under the shell: this element
 //! draws nothing where the page shows, tells the shell where that is, and
-//! draws what goes over the page: its rounded corners, its loading line. A
+//! draws what goes over the page: its rounded corners, its edge, its
+//! loading line. A
 //! built-in page is drawn here, by the shell, in the same place and shape,
 //! and so is what the shell says in place of a page that has nothing to
 //! show.
@@ -18,12 +19,15 @@ use fndn::{
 use gpui::SharedString;
 use gpui::{
     AnyElement, App, Bounds, Div, ElementId, FocusHandle, Hsla, InteractiveElement as _,
-    IntoElement, NativeView, ParentElement as _, Pixels, RenderOnce, Styled as _, Window, canvas,
-    div, prelude::FluentBuilder as _, px, relative,
+    IntoElement, NativeView, ParentElement as _, Pixels, RenderOnce, Rgba, Styled as _, Window,
+    canvas, div, prelude::FluentBuilder as _, px, relative,
 };
 use std::rc::Rc;
 
 pub(crate) const RADIUS: f32 = tokens::RADIUS_CARD;
+
+/// How wide the line around the page is.
+const EDGE: f32 = 1.;
 
 /// How far from the page's top what floats over its corner stands: as far
 /// as the page is from the shell around it.
@@ -73,10 +77,15 @@ pub enum Content {
         /// anything else the page asks.
         waited: Option<Floating>,
     },
-    /// A built-in page, as the shell drew it.
+    /// A built-in page, as the shell drew it: its cards stand on the
+    /// darker ground, as fndn's settings do.
     BuiltIn(AnyElement),
+    /// The new tab page, as the shell drew it. It has no cards, and a
+    /// site's page comes in its place: it is on the surface, as what is
+    /// said in place of a page is.
+    NewTab(AnyElement),
     /// The active tab's page has nothing to show: what the shell says of it
-    /// stands in its place, on the surface a built-in page is drawn on, so
+    /// stands in its place, on the surface the new tab page is drawn on, so
     /// that it reads as the browser speaking and not as a page of the site.
     Message {
         tab: TabId,
@@ -223,7 +232,15 @@ impl RenderOnce for PageArea {
         let area = div().relative().flex_1().min_w_0().h_full();
         let keys = self.keys;
         let card = self.card;
-        match self.content {
+        // What the shell draws itself stands on: see [`Content`].
+        let ground = match &self.content {
+            Content::BuiltIn(_) => colors.page,
+            _ => colors.surface,
+        };
+        // A page has any colour, the window's own included: a line tells
+        // where it ends. The whole window and a card have their own edge.
+        let edged = !self.whole && card.is_none();
+        let area = match self.content {
             Content::Page {
                 tab,
                 view,
@@ -242,7 +259,7 @@ impl RenderOnce for PageArea {
                 // rounds the page itself, and the corners drawn over it are
                 // as see-through as the canvas around them: what is drawn
                 // over the page under them is rounded or kept out of them.
-                let cornered = !self.whole && card.is_none();
+                let cornered = edged;
                 let see_through = cornered && crate::material::blurred(cx);
                 // The cover lifts off the page when the page is there. It is
                 // there at once when the area moves: the page is not.
@@ -284,7 +301,7 @@ impl RenderOnce for PageArea {
                 .child(
                     div()
                         .absolute()
-                        .top_0()
+                        .top(px(if edged { EDGE } else { 0. }))
                         .left(px(if see_through { RADIUS } else { 0. }))
                         .right(px(if see_through { RADIUS } else { 0. }))
                         .child(ProgressLine::new(key("page-progress"), progress)),
@@ -332,7 +349,7 @@ impl RenderOnce for PageArea {
                         .child(asking.element)
                 }))
             }
-            Content::BuiltIn(page) => {
+            Content::BuiltIn(page) | Content::NewTab(page) => {
                 let notice = self.notice.and_then(|notice| {
                     told(
                         notice,
@@ -344,7 +361,7 @@ impl RenderOnce for PageArea {
                 });
                 area.bg(crate::material::canvas(cx))
                     .when_some(keys, |area, keys| area.track_focus(&keys))
-                    .child(surface(page, cx))
+                    .child(sheet(page, ground))
                     .children(notice)
             }
             Content::Message {
@@ -369,7 +386,7 @@ impl RenderOnce for PageArea {
                 // The same notice as over the page: it goes on being told
                 // when the page comes back under it.
                 let key = ElementId::NamedInteger("page-notice".into(), tab.as_u64());
-                let said = surface(message.into_any_element(), cx);
+                let said = sheet(message.into_any_element(), ground);
                 let area = match keys {
                     Some(keys) => area.track_focus(&keys),
                     None => area,
@@ -381,17 +398,33 @@ impl RenderOnce for PageArea {
                 }
                 .children(notice.and_then(|notice| told(notice, key, 0., window, cx)))
             }
-        }
+        };
+        area.when(edged, |area| area.child(edge(colors.line)))
     }
 }
 
-/// What the shell draws in the page's place: a surface joined to the shell
-/// around it, in the page's shape.
-fn surface(content: AnyElement, cx: &App) -> Div {
+/// The line along the inside of the page's edge, where the ring of a split's
+/// focused pane is drawn over it. It is solid: on Windows the page is
+/// another window under this one, and a line that let it through would
+/// glare on a display in HDR. It takes no pointer.
+fn edge(color: Rgba) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(px(RADIUS))
+        .border(px(EDGE))
+        .border_color(color)
+}
+
+/// What the shell draws in the page's place: a sheet joined to the shell
+/// around it, in the page's shape, filled with `ground`. The fill is the
+/// sheet's and never its content's: GPUI clips to rectangles, and a content
+/// with a fill of its own would square the corners.
+fn sheet(content: AnyElement, ground: Rgba) -> Div {
     div()
         .size_full()
         .rounded(px(RADIUS))
-        .bg(cx.theme().colors().surface)
+        .bg(ground)
         .overflow_hidden()
         .child(content)
 }

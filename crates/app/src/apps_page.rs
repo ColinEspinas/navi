@@ -10,8 +10,8 @@ use crate::{
 };
 use browser_core::web_apps::InstalledApp;
 use fndn::{
-    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Card, CardBody, EmptyState,
-    EmptyStateSize, IconName, PageHeader, Shape, Tag, TagSize, tokens,
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Card, CardBody, EmptyState, IconName,
+    PageHeader, Shape, Tag, TagSize, tokens,
 };
 use gpui::{
     AnyElement, App, Image, IntoElement, ObjectFit, ParentElement as _, RenderOnce, SharedString,
@@ -144,18 +144,11 @@ impl RenderOnce for AppsPage {
             .description("Sites installed as apps open in their own window.");
         let mut children = vec![header.into_any_element()];
         if self.apps.is_empty() {
-            children.push(
-                Card::new()
-                    .child(
-                        CardBody::new().child(
-                            EmptyState::new("No apps yet")
-                                .hint("To install a site, open its tab's menu and choose Install as app.")
-                                .icon(IconName::Cube)
-                                .size(EmptyStateSize::Block),
-                        ),
-                    )
-                    .into_any_element(),
-            );
+            children.push(built_in_page::empty(
+                EmptyState::new("No apps yet")
+                    .hint("To install a site, open its tab's menu and choose Install as app.")
+                    .icon(IconName::Cube),
+            ));
         } else {
             let last = self.apps.len() - 1;
             let rows: Vec<AnyElement> = self
