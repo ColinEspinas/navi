@@ -537,6 +537,9 @@ fn offered(offers: Bring) -> String {
     if offers.history {
         parts.push("history");
     }
+    if offers.addresses {
+        parts.push("addresses");
+    }
     let said = match parts.as_slice() {
         [] => String::new(),
         [one] => (*one).to_string(),
@@ -586,7 +589,7 @@ impl RenderOnce for WelcomePage {
             div()
                 .text_size(px(tokens::TEXT_XS))
                 .text_color(colors.ink_3)
-                .child("Passwords stay in your password manager: connect it in Passwords.")
+                .child("To bring passwords, export them from that browser and import the file in Passwords.")
         });
         // The steps stand a little apart from the header they lead to.
         let markers = div().pb(px(tokens::SPACE_2)).child(markers);
@@ -730,14 +733,16 @@ mod tests {
             spaces: true,
             bookmarks: false,
             history: true,
+            addresses: false,
         };
         assert_eq!(offered(arc), "Spaces, favorites and history");
         let chrome = Bring {
             spaces: false,
             bookmarks: true,
             history: true,
+            addresses: true,
         };
-        assert_eq!(offered(chrome), "Bookmarks and history");
+        assert_eq!(offered(chrome), "Bookmarks, history and addresses");
         let bookmarks = Bring {
             bookmarks: true,
             ..Bring::default()

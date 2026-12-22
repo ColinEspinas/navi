@@ -573,6 +573,8 @@ pub enum Intent {
     ShowSpace(SpaceId),
     /// The user answered the offer to save a password with this number.
     AnswerPasswordOffer(u64, password_prompt::Answer),
+    /// The keys go to the password prompt, or back to the page.
+    TypeInPasswordOffer(bool),
     /// The user answered the offer to save an address or a card with this
     /// number.
     AnswerAutofillOffer(u64, autofill_prompt::Answer),
@@ -604,6 +606,8 @@ enum Keyboard {
     Prompt(TabId),
     /// The prompt of this, which a page waits on.
     Waited(Waited),
+    /// The password prompt over this tab's page.
+    PasswordOffer(TabId),
     /// The find bar, open for this tab's page.
     Find(TabId),
     Page(TabId),
@@ -1457,6 +1461,7 @@ impl Shell {
         let answering = self.answering.take();
         // So do they leave the prompt of what a page waits on.
         let typing = self.typing.take();
+        let saving = self.leave_password_offer();
         match command {
             Command::GoToPrompt => {
                 // The same keys give the keyboard back to the page. The
@@ -1471,6 +1476,13 @@ impl Shell {
                             .map(|asking| (asking.asked.request, Choice::FIRST));
                     }
                     None => {}
+                }
+                // With no question over the page, they go to the offer to
+                // save a password.
+                let asked = self.typing.is_some() || self.answering.is_some();
+                if !asked && self.waiting_in_view().is_none() && self.prompt_in_view().is_none() {
+                    let typing = !saving && self.password_offer_in_view();
+                    self.type_in_password_offer(typing, window, cx);
                 }
             }
             Command::NewTab => {
@@ -2277,6 +2289,7 @@ impl Shell {
             Intent::AnswerPasswordOffer(number, answer) => {
                 self.answer_password_offer(number, answer, cx)
             }
+            Intent::TypeInPasswordOffer(typing) => self.type_in_password_offer(typing, window, cx),
             Intent::AnswerAutofillOffer(number, answer) => {
                 self.answer_autofill_offer(number, answer, cx)
             }
@@ -2784,7 +2797,11 @@ impl Shell {
         match event {
             // Heard above, by `login_event`.
             PageEvent::LoginFieldEntered { .. }
+            | PageEvent::NewPasswordFieldEntered { .. }
+            | PageEvent::StrongPasswordHeld { .. }
+            | PageEvent::UsernameGiven { .. }
             | PageEvent::LoginFieldLeft
+            | PageEvent::Passkeys { .. }
             | PageEvent::SignedIn { .. }
             | PageEvent::FormFieldEntered { .. }
             | PageEvent::FormFieldLeft
@@ -3909,11 +3926,28 @@ impl Shell {
         });
         let shortcut = crate::navigation::shortcut(self.keymap(cx), Command::GoToPrompt);
         let again = WaitedAsk::SignIn(asked.clone());
-        let prompt = cx.new(|cx| SignInPrompt::new(asked, shortcut, on_bounds, window, cx));
-        cx.subscribe_in(&prompt, window, move |shell, _, event, window, cx| {
+        // The logins saved for who asks are offered in the prompt.
+        let origin = Self::origin_asking(&asked);
+        let logins = origin.clone().map(|origin| {
+            self.sign_in_asks_again(tab, &origin);
+            let passwords = self.browser.read(cx).passwords().clone();
+            passwords.update(cx, |passwords, cx| passwords.wake(cx));
+            (passwords, origin)
+        });
+        let prompt = cx.new(|cx| SignInPrompt::new(asked, logins, shortcut, on_bounds, window, cx));
+        cx.subscribe_in(&prompt, window, move |shell, prompt, event, window, cx| {
             let told = match event {
+                SignInPromptEvent::Chose(entry) => {
+                    if let Some(origin) = origin.clone() {
+                        shell.fill_sign_in_prompt(tab, origin, entry.clone(), prompt, window, cx);
+                    }
+                    return;
+                }
                 SignInPromptEvent::Answered(credentials) => {
                     let credentials = credentials.clone();
+                    if let (Some(origin), Some(login)) = (&origin, &credentials) {
+                        shell.sign_in_given(tab, origin, login);
+                    }
                     Told::Answered(Box::new(move |pages| {
                         pages.answer_sign_in(request, credentials)
                     }))
@@ -4405,6 +4439,9 @@ impl Shell {
         if let (None, Some(_), Some(asking)) = (self.bar, self.answering, self.prompt_in_view()) {
             return Keyboard::Prompt(asking.tab);
         }
+        if let (None, Some(tab)) = (self.bar, self.password_offer_with_keys()) {
+            return Keyboard::PasswordOffer(tab);
+        }
         if self.bar.is_none() && self.panel_open() {
             return Keyboard::Panel;
         }
@@ -4477,6 +4514,10 @@ impl Shell {
                 if let Some(prompt) = prompt {
                     prompt.take_keys(window, cx);
                 }
+            }
+            Keyboard::PasswordOffer(tab) => {
+                self.pages.take_keyboard();
+                self.give_password_offer_keys(tab, window, cx);
             }
             Keyboard::Find(_) => {
                 self.pages.take_keyboard();
@@ -5677,6 +5718,8 @@ impl Render for Shell {
             let settings = self.browser.read(cx).settings().clone();
             self.passwords_page
                 .update(cx, |page, _| page.follow(&settings, on_intent.clone()));
+        } else {
+            self.passwords_page.update(cx, |page, _| page.left());
         }
         // So does the page of the addresses and cards.
         let autofill_shown = shown.iter().any(|(tab, _)| {
@@ -5755,6 +5798,9 @@ impl Render for Shell {
         // in its place. A page that could not be loaded, or that stopped
         // working, is hidden: the shell says what happened where it would
         // be.
+        let password_fields = password_offered
+            .as_ref()
+            .and_then(|(_, offered, _)| self.password_offer_fields(offered.number));
         let site_content = |tab: &Tab, notice: Option<Notice>, pending: bool| {
             let message = {
                 let on_intent = on_intent.clone();
@@ -5816,9 +5862,11 @@ impl Render for Shell {
                         let (_, offered, shown) = password_offered
                             .as_ref()
                             .filter(|(over, _, _)| *over == tab.id())?;
+                        let fields = password_fields.clone()?;
                         Some(Floating {
                             element: PasswordPrompt::new(
                                 offered.clone(),
+                                fields,
                                 on_intent.clone(),
                                 on_password_prompt.clone(),
                             )

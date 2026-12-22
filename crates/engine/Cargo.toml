@@ -50,6 +50,9 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
 ] }
 
 [dev-dependencies]
+# Runs what tells the fields of a login apart (`src/login_fields.js`) on the
+# shapes of real forms: the QuickJS the views of mods run in.
+rquickjs = { version = "=0.15.0", default-features = false, features = ["std"] }
 tempfile.workspace = true
 
 [lints]

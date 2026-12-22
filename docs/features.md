@@ -927,9 +927,11 @@ version see the [README](../README.md); for how it is built, see
   under it warns when it would be sent without encryption. The keys are in
   the prompt when it comes: Tab goes from the name to the password and on
   to the buttons, Enter signs in, Escape gives nothing, and `Alt+Shift+A`
-  hands the keys to the page and back. Nothing given there is kept between
-  runs, and the site asks again after a restart: the saved passwords below
-  are for the sign-in forms of pages.
+  hands the keys to the page and back. The logins saved for the site are
+  listed over the fields: a press, or Down, Up and Enter from a field,
+  writes one in them, and the user signs in. Once the site takes what was
+  given, it is offered to be saved as from a page (see Passwords). A proxy
+  has no logins, and what it was given is not kept between runs.
 - What a page says and asks through the browser (`alert`, `confirm`,
   `prompt`, and the question before a page with unsaved work is left or
   reloaded) is put to the user in a prompt of the browser's own, over that
@@ -960,10 +962,11 @@ version see the [README](../README.md); for how it is built, see
 
 ## Passwords
 
-Navi keeps no password. The user's password manager does: 1Password or
-Bitwarden, or both, connected on the Passwords page (`about:passwords`,
-the command "Passwords") and reached through the tool each publishes for
-the command line, `op` and `bw`. Connect and Unlock open a dialog that
+Logins are kept in three places, each a row of the Passwords page
+(`about:passwords`, the command "Passwords"): on this device, encrypted in
+the profile, always there; and in the user's password manager, 1Password or
+Bitwarden, or both, connected there and reached through the tool each
+publishes for the command line, `op` and `bw`. Connect and Unlock open a dialog that
 asks for what the manager needs, then for a code when the manager asks for
 one: nothing goes through a terminal. The settings change only once the
 user is signed in. The dialog closes with Escape, Cancel or its close
@@ -1001,6 +1004,70 @@ and Navi's own is used.
   to the tool on its input. An account with several two-step methods is
   not supported yet: the dialog says so. Logins that ask for the master
   password again are left out.
+- On this device: `passwords.vault` in the profile, the logins as JSON
+  sealed with XChaCha20-Poly1305 under a key of 256 random bits that the
+  system keeps (the Credential Manager of the user's account on Windows,
+  their keychain on macOS, under "Navi password store" and the profile's
+  folder). The file is written whole, in one step, at each change. One that
+  cannot be decrypted is set aside beside it (`passwords.vault.unreadable-…`),
+  never overwritten, and the page offers to delete those copies. The file
+  older versions kept is this one: its logins are there.
+- A login on this device holds one or several websites, a name, a username,
+  a password, the key of its one-time codes, a note, and the passwords it
+  had before (the last 20, each with the day it was replaced). "Add login"
+  makes one by hand, with a strong password if asked. Logins saved for one
+  site are offered on another that Apple's list says shares its accounts
+  (`vendor/password-manager-resources`), apart, both being encrypted.
+- Asking who it is: a login on this device opens, and its passwords and
+  codes are shown and copied, once the system confirmed the user (Touch ID,
+  Apple Watch or the account's password on macOS, Windows Hello on
+  Windows). That holds for five minutes, and ends sooner when the screen
+  locks, the page is opened anew or the window closes; a login left open
+  closes then, or hides what is secret if it has changes not saved. An
+  export always asks. Filling does not ask. Where the system cannot ask,
+  the browser does, in a dialog of its own.
+- Password health: the passwords on this device found in a breach (see
+  [privacy.md](privacy.md#passwords-found-in-breaches)), used for several
+  sites that are not one account, or easy to guess (zxcvbn, 2 of 4 or
+  less). "Change password" opens the page the site has for it, or the site.
+  Each can be dismissed, and brought back.
+- Deleted logins stay in Recently deleted for 30 days, to restore.
+- "Move to…" saves a login in 1Password or Bitwarden, when one is unlocked,
+  with its websites, note and key of codes, then puts it in Recently
+  deleted. Earlier passwords are not moved.
+- Not saved yet: passwords made for a site and not saved with a login are
+  listed for 30 days, to save or discard.
+- The list goes by site, the logins of one site together, or by the last
+  used, known for the logins on this device. The search looks at names,
+  usernames and every website.
+- Importing: "Import…" says how to export logins from each browser and
+  password manager, then reads the file chosen (a table of comma-separated
+  values: Chrome, Edge, Arc, Firefox, Safari, Bitwarden, 1Password, Proton
+  Pass, LastPass, Dashlane, Keeper). No other program's own files are read.
+  It adds its logins to this device, with their names, notes and keys of
+  one-time codes where the file has them. A login saved
+  already under the same name for the same origin is left as it is. The
+  page says what was added, and to delete the file.
+- Exporting: "Export…" says first that the file holds every password on
+  this device in the clear, then asks where to write it (`Passwords.csv`
+  in the user's downloads folder by default), readable by the user alone on
+  macOS. Its columns are Chrome's (`name`, `url`, `username`, `password`,
+  `note`), which every other browser and password manager imports, then
+  `totp`; Navi reads it back whole.
+- One-time codes: a login on this device may hold the key a site gives to
+  turn on two-step sign-in, as text in base 32 or as an `otpauth://totp/`
+  address (SHA-1, SHA-256 or SHA-512, 6 to 8 digits, any period); codes
+  counted by use (HOTP) and Steam's are not supported. The page shows the
+  code of the moment and the seconds left, to copy. When the user goes into
+  a field that asks for a code (`autocomplete="one-time-code"`, a field
+  named like one, with no password in its form, and not a card's, or a row
+  of 4 to 8 boxes of one character that says it is for one or takes digits
+  and says nothing else), the list under it offers the codes ("Code for
+  ada") of the logins of its origin that may have one; the
+  one chosen has its code made, or asked of its manager (`op item get
+  --otp`, `bw get totp`), and written in the field as typing would, or one
+  digit a box in a row of boxes of one character. "Fill password" does the
+  same in such a field.
 - What Navi keeps in memory is what each manager lists without passwords:
   ids, titles, names and addresses. The password of a login is asked for as
   it is filled, given to the page, and dropped. Secrets go to the tools on
@@ -1018,21 +1085,46 @@ and Navi's own is used.
   The command "Fill password" (`fill-password`, `Ctrl+Shift+L` as in
   Bitwarden) fills the field the user was last in with the one login there
   is, or opens the list. A page that has its own use for the key keeps it.
+- Strong passwords: in an empty field for a new password (`autocomplete=
+  "new-password"`, or a form that signs up or changes a password), the list
+  offers one, shown whole, and "Suggest another". It has the form Safari's
+  have: 20 characters, three groups of six with a capital and a digit, 71
+  bits; or the strongest the site takes, from its `passwordrules`, then
+  Apple's list of what sites ask (`vendor/password-manager-resources`), then
+  its `pattern`, and always its `minlength` and `maxlength`. It is kept
+  encrypted on this device before it is written in the page, in the field
+  that asks for it again too, and as the user edits it there. One whose form
+  failed, or that the user did not save, is offered as "Unsaved password" on
+  the site for 30 days, then dropped; saving the login of the same name
+  drops it too. None is offered in a private tab, on a site never
+  saved on, or with "Offer to save passwords" off.
+- A sign-in in two steps: the name is filled on the first page, and the
+  password on the second. The name given is remembered for five minutes in
+  its tab, for the logins of the same site: its login comes first in the
+  second list, and what is saved has it.
 - Logins match by the origin the browser saw the form at (scheme, host and
   port), never by what the page says it is. Those kept for other hosts of
   the same site (`accounts.example.com` for `example.com`, as the public
   suffix list says) are offered apart, and never filled but by the user's
   choice. A login kept for HTTPS is never offered on plain HTTP.
-- Saving: when the user signs in to a page with a password (a form with a
-  password is sent, or the form goes once they pressed to send it), a
-  prompt over the page's corner offers to save it in the manager, naming
+- Saving: when the user signs in, signs up or changes a password, and the
+  site takes it, a prompt over the page's corner offers to save it in the manager, naming
   it ("1Password · Private"), with a choice between the two when both are
-  connected. When the manager has a login under the same name for the
+  connected. The site took it when the form goes from the page, or when the
+  next page is no error (HTTP 400 and up) and does not ask for the same
+  again; a password it refuses is not offered. The name and the password
+  can be changed in the prompt first: a press puts the keys in it, or
+  `Alt+Shift+A`; Enter saves, and Escape gives them back to the page. When
+  the manager has a login under the same name for the
   origin, Navi asks it for the password, compares, and offers to update the
-  login when it changed. A login Navi just filled is never offered again.
+  login when it changed. A form with no name, as most that change a
+  password, is about the login that has the current password typed there,
+  then the one last filled on the site, then the only one. A login Navi just filled is never offered again.
   1Password items with a passkey are not updated: the user is told to
-  update them in 1Password, as its tool would drop the passkey. With no
-  manager connected, nothing is offered. "Never for this site" is kept in
+  update them in 1Password, as its tool would drop the passkey. The prompt
+  saves on this device when no manager is connected, and offers the places
+  in a row of their own when one is, the place last chosen first (kept in
+  `settings.json` as `save-to`). "Never for this site" is kept in
   `settings.json` (the origin alone) and listed on the Passwords page. A
   private tab or window never offers to save, and may fill. Turning off
   "Offer to save passwords" stops the prompt.
@@ -1040,22 +1132,32 @@ and Navi's own is used.
   installed, with the steps to set it up; locked; the number of logins),
   connects and disconnects them, and lists the logins with their site,
   name and manager. Choosing one opens it in the manager: 1Password's
-  link (`start.1password.com/open/i`), Bitwarden's web vault. Navi shows,
-  copies and edits no password itself.
-- Logins kept by older versions of Navi (`passwords.vault` in the profile,
-  encrypted under a key the Credential Manager or the keychain kept): the
-  Passwords page offers to move them to a connected manager, tagged "Navi"
-  in 1Password, skipping those the manager already has with the same
-  password. Once every one is there, the file and its key are deleted; until
-  then the file is only read. "Delete without moving" deletes them after
-  asking. Unreadable copies older versions set aside
-  (`passwords.vault.unreadable-…`) are deleted after asking. The sites
-  never saved on move to `settings.json`.
+  link (`start.1password.com/open/i`), Bitwarden's web vault; a login on
+  this device opens on the page. Navi shows and changes no password a
+  manager keeps. The sites older versions were told never to save on are
+  read from the file on this device and kept in `settings.json`.
 - Chromium's own password manager is off: it never offers to save, fill or
   sign in by itself, and its `Login Data` file stays empty.
 - No mod can reach the passwords. An extension of a password manager can
   be added (see Extensions), and then reads the pages as it does in Chrome.
-- Passkeys are left to the sites and the system: Navi adds nothing to them.
+- Passkeys: a page may ask for one, as in Chrome, and the questions about
+  it are Chromium's own dialogs over the page. An extension that keeps
+  passkeys, as password managers' do, answers the page in its place. On
+  macOS the passkeys of the system (iCloud Keychain, and the managers turned
+  on in System Settings) are not reached: the system keeps them for browsers
+  Apple approved, and Navi is not one yet (see [Releasing](releasing.md)),
+  so a site is told that this computer has no passkeys of its own. On
+  Windows the system's own window (Windows Hello) asks; this is untested.
+- Passkeys under a login field: a page may wait for a passkey while its name
+  or password field is used (`mediation: "conditional"`). The list of logins
+  then has the passkeys that can answer it first, each with where it is kept
+  ("Passkey · Windows Hello"), and at its end "Use a passkey from another
+  device", which opens Chromium's dialog for a phone or a security key. The
+  passkey chosen is used by the system, which asks for the finger or the
+  code. Passkeys found after a row is highlighted go under the logins, so
+  that no row moves from under the pointer. "Fill password" fills no passkey
+  by itself. It takes Navi's own CEF; with another, Chromium's popup lists
+  them, over Navi's list.
 
 ## Addresses and cards
 
@@ -1091,10 +1193,10 @@ and Navi's own is used.
 - The page "Addresses and cards" (`about:autofill`, the command of that
   name, Settings > Privacy > Passwords and autofill, or the list's last
   row) lists, adds, changes and deletes them (deleting asks first). A card
-  number shows in full only after Windows Hello confirms it is the user,
-  and changing a card asks the same; on macOS, and where Windows Hello is
-  not set up, the browser asks in a dialog of its own, which stops a slip
-  but not someone at a computer left unlocked.
+  number shows in full only after Touch ID, the Mac's password or Windows
+  Hello confirms it is the user, and changing a card asks the same; where
+  the system cannot ask, the browser does in a dialog of its own, which
+  stops a slip but not someone at a computer left unlocked.
 - They are kept in `autofill.vault` in the profile, encrypted
   (XChaCha20-Poly1305) under a random key of their own that the system
   keeps for the user's account (the Credential Manager on Windows, the

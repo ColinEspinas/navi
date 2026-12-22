@@ -61,7 +61,7 @@ function that cleans an address.
   and Chromium's own password manager off (`credentials_enable_service`,
   `credentials_enable_autosignin` and its leak check): it never saves,
   fills or signs in, and its `Login Data` file stays empty, the logins
-  being the user's password manager's; third-party cookies refused, WebRTC limited to the route the page itself
+  being Navi's own or the user's password manager's; third-party cookies refused, WebRTC limited to the route the page itself
   takes, no prediction (no DNS lookup, connection, fetch or rendering ahead
   of the user), and sites that declare one owner kept apart. Chromium's own
   traffic was already off: sync, updates of its parts, the pings of links,
@@ -167,6 +167,34 @@ learns that someone at that address reads its feed, as from any feed
 reader. The folders, their feeds, the posts listed and which were read are
 kept in the profile's `session.json`, with the space; a private window has
 no live folder and fetches nothing for one.
+
+## Passwords found in breaches
+
+The passwords kept on this device, and only those, are looked for in the
+breaches [Have I Been Pwned](https://haveibeenpwned.com/Passwords) knows,
+through its range API. 1Password and Bitwarden check their own.
+
+- **What is sent.** The first 5 of the 40 characters of the password's
+  SHA-1, to `https://api.pwnedpasswords.com/range/`, with
+  `Add-Padding: true`, which keeps the size of the answer from telling
+  which was asked. The service answers with every hash it knows that starts
+  so (several hundred), and the comparison is made here. The password, its
+  whole hash, the site and the username are never sent. The request is one
+  of the browser's own: no cookie, no page's address.
+- **When.** As the Passwords page opens, and after an import there. Each
+  password is asked about at most once a week. Nothing is asked at other
+  times, nor as one signs in.
+- **What is kept.** In `passwords.vault`, with the login: whether it was
+  found, and when it was asked. A password that changes is asked about
+  again.
+- **Turning it off.** "Check for breached passwords", under Password health
+  on the Passwords page. It is on until turned off. Reused and weak
+  passwords are found on the device either way.
+
+"Change password" there asks the site itself, once pressed, for
+`/.well-known/change-password`, and for an address that no site has, to
+tell those that answer everything with a page. Sites on Apple's list of
+such pages are opened at the page listed.
 
 ## Notes
 
@@ -344,20 +372,29 @@ What is not covered, and what it costs:
   without what the file says beside the picture: the place, the time, the
   camera. Nor is the name of its file sent: the engine gets `image.jpg` or
   `image.png`. The search is a page load like any other: the engine sees its
-  own cookies. Navi keeps no copy of the image. Private windows can search with one too; the engine is not told the
-  address the image was found at. An image dragged from another program that
-  gives its address only is fetched from there when it is dropped, without
-  cookies.
-- Passwords: Navi keeps none. They are the user's password manager's,
-  1Password or Bitwarden, reached through its command-line tool, and each
+  own cookies. Navi keeps no copy of the image. Private windows can search
+  with one too; the engine is not told the address the image was found at.
+  An image dragged from another program that gives its address only is
+  fetched from there when it is dropped, without cookies.
+- Passwords: kept on this device, or in the user's password manager. On this
+  device they are in one file of the profile, `passwords.vault`, sealed with
+  XChaCha20-Poly1305 under a key of 256 random bits the system keeps
+  (Credential Manager, keychain), never sent anywhere; so are the keys of
+  their one-time codes, whose codes are made on the device, and for 30 days
+  at most the strong passwords made for a form that were never saved with a
+  login. The rules sites have for passwords are a list that comes with the
+  browser: nothing is asked of anyone to make one. An export writes them in
+  the clear, to a file the user chose after being told so. A manager,
+  1Password or Bitwarden, is reached through its command-line tool, and each
   is asked only for what the user does: listing the logins of the web,
-  without passwords; the one password filled; a login saved. Secrets go to
-  the tool on its input or in its environment, never among its arguments,
-  which other programs of the computer can read. Bitwarden's session key is
-  kept in memory until the user locks it or quits; 1Password's app decides
-  how long its approval lasts. What the tools send to their servers is
-  theirs. The text fields of the Passwords page are not wiped from memory
-  once read, as the buffers Navi holds passwords in are.
+  without passwords; the one password or one-time code filled; a login
+  saved. Secrets go to the tool on its input or in its environment, never
+  among its arguments, which other programs of the computer can read.
+  Bitwarden's session key is kept in memory until the user locks it or
+  quits; 1Password's app decides how long its approval lasts. What the tools
+  send to their servers is theirs. The text fields of the Passwords page are
+  not wiped from memory once read, as the buffers Navi holds passwords in
+  are.
 - Mods: opening the **Gallery** tab of the Mods page contacts GitHub: it
   searches GitHub's API for repositories with the topic `navi-mod`, then
   fetches each one's `preview.png` from raw.githubusercontent.com. It asks
@@ -457,10 +494,10 @@ A profile named with `BROWSER_PROFILE`, for trying things without touching
 the user's own, never asks the system to keep a key. The keys the user's
 own profile has the system keep (Windows Credential Manager, the macOS
 keychain) are kept in the profile's `keys` folder, in files readable by the
-user's account only: the key of the addresses and cards and the Claude API
-key. Chromium keeps a fixed key of its own for the cookies and site data
-it seals (its mock keychain on macOS, its basic store on Linux). On macOS
-the keychain knows a program by its signature, and a build made for trying
-is a new program each time it is built: it would ask the user for every
-key, every time. Anyone who can read the profile's folder can read what it
+user's account only: the key of the logins on this device, that of the
+addresses and cards, and the Claude API key. Chromium keeps a fixed key of
+its own for the cookies and site data it seals (its mock keychain on
+macOS, its basic store on Linux). On macOS the keychain knows a program by
+its signature, and a build made for trying is a new program each time it is
+built: it would ask the user for every key, every time. Anyone who can read the profile's folder can read what it
 holds, so a profile for trying is for trying, not for anything to keep.

@@ -27,6 +27,9 @@ pub struct OptionRow {
     leading: Option<AnyElement>,
     text: SharedString,
     description: Option<SharedString>,
+    /// The label gives way to the description, and not the other way.
+    description_stays: bool,
+    description_mono: bool,
     meta: Option<AnyElement>,
     disabled: bool,
     danger: bool,
@@ -49,6 +52,8 @@ impl OptionRow {
             leading: None,
             text: text.into(),
             description: None,
+            description_stays: false,
+            description_mono: false,
             meta: None,
             disabled: false,
             danger: false,
@@ -73,6 +78,20 @@ impl OptionRow {
     /// A second, quieter run after the label. It gives way to the label.
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
         self.description = Some(description.into());
+        self
+    }
+
+    /// The description is what tells rows apart: it is shown whole, up to
+    /// 70% of the row, and the label is cut before it.
+    pub fn description_stays(mut self) -> Self {
+        self.description_stays = true;
+        self
+    }
+
+    /// The description is read letter by letter, as a password: it is set
+    /// in the monospaced family.
+    pub fn description_mono(mut self) -> Self {
+        self.description_mono = true;
         self
     }
 
@@ -154,6 +173,20 @@ impl RenderOnce for OptionRow {
                 )
             })
             .map(|row| match self.description {
+                Some(description) if self.description_stays => row
+                    .child(div().min_w_0().truncate().child(self.text))
+                    .child(
+                        div()
+                            .flex_none()
+                            .max_w(gpui::relative(0.7))
+                            .truncate()
+                            .text_size(px(tokens::TEXT_XS))
+                            .text_color(colors.ink_2)
+                            .when(self.description_mono, |run| {
+                                run.font_family(cx.theme().mono_family())
+                            })
+                            .child(description),
+                    ),
                 // The label keeps up to 70% of the row: the description
                 // gives way to it.
                 Some(description) => row

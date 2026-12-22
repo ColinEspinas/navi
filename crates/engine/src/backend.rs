@@ -151,6 +151,12 @@ pub enum Op {
     Print(PageId),
     Download(PageId, String),
     FillLogin(PageId, LoginFrame, Credentials),
+    ReadPasskeys(PageId, LoginFrame),
+    /// The passkey named, or one kept elsewhere with none.
+    UsePasskey(PageId, LoginFrame, Option<String>),
+    FillCode(PageId, LoginFrame, String),
+    /// The password alone: credentials, which are not written in a log.
+    FillStrongPassword(PageId, LoginFrame, Credentials),
     FillForm(PageId, LoginFrame, Vec<FormFill>),
     /// A call of the developer tools protocol the application makes.
     CallDevTools {
@@ -1621,6 +1627,12 @@ fn carry_out(op: Op) {
             }
         }
         Op::FillLogin(page, at, login) => login_forms::fill(page, &at, login),
+        Op::ReadPasskeys(page, at) => crate::passkeys::read(page, at),
+        Op::UsePasskey(page, at, id) => crate::passkeys::choose(page, &at, id.as_deref()),
+        Op::FillCode(page, at, code) => login_forms::fill_code(page, &at, code),
+        Op::FillStrongPassword(page, at, login) => {
+            login_forms::fill_strong(page, &at, login.password)
+        }
         Op::FillForm(page, at, fills) => autofill_forms::fill(page, &at, &fills),
         Op::CallDevTools {
             page,
@@ -3297,7 +3309,8 @@ wrap_life_span_handler! {
             });
             if gone {
                 platform::page_gone(page);
-                login_forms::forget(page);
+                login_forms::closed(page);
+                crate::passkeys::forget(page);
                 playing::forget(page, true);
                 leave_storages();
                 refuse_permissions(|pending| pending.page == page);
@@ -3665,6 +3678,7 @@ wrap_load_handler! {
 /// screen.
 fn leave_document(page: PageId) {
     login_forms::forget(page);
+    crate::passkeys::forget(page);
     playing::forget(page, false);
     let over = refuse_permissions(|pending| {
         pending.page == page && matches!(pending.reply, PermissionReply::Media { .. })

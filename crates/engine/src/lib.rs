@@ -81,6 +81,8 @@ mod links;
 pub use links::LeadsOut;
 mod local_files;
 pub use local_files::{Answer as LocalAnswer, LocalFile};
+#[cfg(test)]
+mod login_fields;
 mod login_forms;
 mod logins;
 #[cfg(target_os = "macos")]
@@ -88,6 +90,7 @@ mod mac;
 mod media;
 mod menu_keys;
 mod notifications;
+mod passkeys;
 mod playing;
 mod privacy;
 mod renderer;
@@ -797,6 +800,9 @@ pub struct FrameId(String);
 pub enum LoginField {
     Username,
     Password,
+    /// A field that asks for a one-time code, of the kind an authenticator
+    /// app shows: see [`Engine::fill_code`].
+    OneTimeCode,
 }
 
 /// Where a page is signed in to, as the engine saw it: the frame, and the
@@ -808,6 +814,35 @@ pub struct LoginFrame {
     /// As the web writes origins: `https://example.com`,
     /// `http://localhost:8080`.
     pub origin: String,
+}
+
+/// What a field asks of a new password, as its page says it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NewPasswordAsks {
+    /// The name typed in the form by then; empty for none.
+    pub username: String,
+    /// Its rules, in the format of the `passwordrules` attribute.
+    pub rules: String,
+    /// Rules in the same format that its `pattern` was found to take.
+    pub pattern: String,
+    pub min_length: Option<usize>,
+    pub max_length: Option<usize>,
+}
+
+/// A passkey that can answer what a page asks for while its login field is
+/// used. See [`Engine::read_passkeys`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Passkey {
+    /// Names it to [`Engine::use_passkey`], for the request it is told for.
+    pub id: String,
+    /// The account's name, as the site gave it. May be empty.
+    pub user_name: String,
+    /// The person's name. Often empty: macOS does not keep it.
+    pub display_name: String,
+    /// Where it is kept, in Chromium's words and language: "Passkey •
+    /// Apple Passwords", "Passkey • Windows Hello". With no dot when it cannot
+    /// name the place: "Use device sign-in".
+    pub kept_in: String,
 }
 
 /// A field of a form, as its page describes it: what the engine tells of
@@ -1353,16 +1388,50 @@ pub enum PageEvent {
         /// the page, in the units [`Pointed::at`] is in.
         bounds: Rect,
     },
+    /// The user went into a field for a new password, in a form to sign up
+    /// or to change one, with a press or a key, and it is empty: see
+    /// [`Engine::fill_strong_password`] for what may follow.
+    NewPasswordFieldEntered {
+        at: LoginFrame,
+        asks: NewPasswordAsks,
+        /// Where the field is, as [`PageEvent::LoginFieldEntered`] says.
+        bounds: Rect,
+    },
+    /// The user is in the field [`Engine::fill_strong_password`] filled: they
+    /// came back to it, or changed what it holds. The name is the one in
+    /// the form, empty when it has none.
+    StrongPasswordHeld {
+        at: LoginFrame,
+        login: Credentials,
+        bounds: Rect,
+    },
+    /// The user gave their name to a site that asks for the password after
+    /// it, in another form.
+    UsernameGiven {
+        at: LoginFrame,
+        name: String,
+    },
     /// The field told by [`PageEvent::LoginFieldEntered`] is no longer
     /// where it was, or the user left it.
     LoginFieldLeft,
-    /// The user signed in to a page, or to a frame of it, with a name and a
-    /// password: they sent a form with a password, or the form went once
-    /// they pressed to send it. What was given is in `login`; nothing of it
-    /// is kept by the engine.
+    /// What [`Engine::read_passkeys`] asked of the frame `at`. None when no
+    /// request for a passkey waits there, or its passkeys are still being
+    /// looked for: told again once they come. An empty list is a request
+    /// that waits all the same: a passkey of another device can answer it.
+    Passkeys {
+        at: LoginFrame,
+        passkeys: Option<Vec<Passkey>>,
+    },
+    /// The user signed in to a page, or to a frame of it, signed up or
+    /// changed their password, and the site took it: the form went, or
+    /// another document came that does not ask for the same again and is
+    /// no error. What was given is in `login`, and in `current` the password
+    /// it takes the place of, in a form that changes it; nothing of it is
+    /// kept by the engine.
     SignedIn {
         at: LoginFrame,
         login: Credentials,
+        current: Option<Credentials>,
     },
     /// The user went into a field of a form that may ask for an address or
     /// a card, in the page or in a frame of it, with a press or a key: the
@@ -2327,6 +2396,54 @@ impl Engine {
     /// by itself.
     pub fn fill_login(&self, page: PageId, at: &LoginFrame, login: Credentials) {
         backend::ask(backend::Op::FillLogin(page, at.clone(), login));
+    }
+
+    /// Whether passkeys can be listed under a login field, as this CEF tells
+    /// them. Without it, Chromium's own popup lists them.
+    pub fn lists_passkeys() -> bool {
+        passkeys::available()
+    }
+
+    /// Has the passkeys the document in the frame `at` asks for, for the
+    /// user to choose one under its login field, told as
+    /// [`PageEvent::Passkeys`]. From the first time on, Chromium's own popup
+    /// lists none.
+    pub fn read_passkeys(&self, page: PageId, at: &LoginFrame) {
+        backend::ask(backend::Op::ReadPasskeys(page, at.clone()));
+    }
+
+    /// Signs in to the frame `at` with the passkey `id`, one that was told
+    /// for it: the system then asks the user for their finger or their code.
+    /// Nothing is done when the page no longer waits for it. To be asked only
+    /// for what the user chose.
+    pub fn use_passkey(&self, page: PageId, at: &LoginFrame, id: String) {
+        backend::ask(backend::Op::UsePasskey(page, at.clone(), Some(id)));
+    }
+
+    /// Signs in to the frame `at` with a passkey of a phone or a security
+    /// key: Chromium's dialog opens over the page, with a code to scan.
+    pub fn use_passkey_elsewhere(&self, page: PageId, at: &LoginFrame) {
+        backend::ask(backend::Op::UsePasskey(page, at.clone(), None));
+    }
+
+    /// Writes `code` in the field of one-time codes the user was last in,
+    /// in the frame `at` names, as if typed; in the boxes of one digit
+    /// each that follow it, one digit a box, when the field takes one
+    /// character. Checked as [`Engine::fill_login`] is, and to be asked
+    /// only for what the user chose.
+    pub fn fill_code(&self, page: PageId, at: &LoginFrame, code: String) {
+        backend::ask(backend::Op::FillCode(page, at.clone(), code));
+    }
+
+    /// Writes `password` in the field for a new password the user was last
+    /// in, in the frame `at` names, and in the one that asks for it again,
+    /// as if typed. Checked as [`Engine::fill_login`] is.
+    pub fn fill_strong_password(&self, page: PageId, at: &LoginFrame, password: String) {
+        let login = Credentials {
+            name: String::new(),
+            password,
+        };
+        backend::ask(backend::Op::FillStrongPassword(page, at.clone(), login));
     }
 
     /// Fills the form the user was last in, in the frame `at` names, with
