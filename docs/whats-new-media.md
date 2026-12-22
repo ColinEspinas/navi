@@ -20,11 +20,12 @@ needs. Everything here is for a Mac.
 
 ```sh
 # 1. The browser with the rehearsal in it, and its bundle.
-cargo build -p browser --bins --features rehearsal,gpui_platform/test-support
+cargo build --workspace --bins --features browser/rehearsal,gpui_platform/test-support
 sh scripts/bundle-macos.sh debug
 
 # 2. Each scene. The window has to stay in front: leave the Mac alone.
-for scene in folders swipe agents playing downloads; do
+for scene in folders passwords health glass search swipe agents playing downloads \
+    extensions active; do
     scripts/whats-new/rehearse.sh \
         scripts/whats-new/rehearsals/$scene.txt /tmp/rehearsals/$scene
 done
@@ -54,7 +55,18 @@ picture of the notes.
 - A web page is drawn by the engine in a view of its own, so the frames are
   clear where it is. `screen` takes the whole window once with its page, and
   `clip --page` puts that behind the frames. `--turns` changes the page
-  when the address in the frames does.
+  when the address in the frames does; or the script says when, with
+  `turn`.
+- What is in a page hears the system alone: `touch` clicks there with the
+  system's own pointer, through [cliclick](https://github.com/BlueM/cliclick),
+  and only while the window is in front.
+- A translucent window shows what is behind it. `rehearse.sh` puts
+  `backdrop.swift` there for a script with `glass`: colours of our own, over
+  the user's wallpaper and windows. `screen <name> 60` takes the window with
+  60 points of them around it.
+- The logins of `rehearsals/logins.csv` are invented, and their passwords
+  are of nobody. The Passwords page asks Have I Been Pwned about them, as it
+  does for anyone: five characters of a hash of each.
 - The feature `rehearsal` is in no release. `gpui_platform/test-support`
   goes on the command line, and not in `Cargo.toml`: there it would add
   some 460 lines to `Cargo.lock` for everyone.
@@ -94,7 +106,8 @@ optimised build, the browser's main process takes 5 to 20% of a core and 260 MB.
 Paused or scrolled out of view, it takes none. Less motion asked of the
 system shows the first frame, with a button to play it.
 
-Keep a clip under ten seconds and one idea, and hold its end (`--hold`) so
+A clip over 1 MB is refused: `--quality 90` takes a quarter off the folders'.
+Keep a clip at ten seconds at most and one idea, and hold its end (`--hold`) so
 that it can be read before it starts again.
 
 ## Ready-made tools

@@ -1,0 +1,24 @@
+# The window lets what is behind it through.
+glass clear
+size 1120 680
+wait 1500
+nobar
+open http://sky.localhost:8950/
+open http://birds.localhost:8950/
+open http://tides.localhost:8950/3
+open http://bread.localhost:8950/
+open http://radio.localhost:8950/
+open http://ferry.localhost:8950/
+activate 0
+wait 1500
+pin 2
+wait 1800
+move 600 400
+wait 600
+screen glass 60
+wait 600
+dark
+wait 1500
+screen glass-dark 60
+wait 500
+quit

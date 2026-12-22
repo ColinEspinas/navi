@@ -1,0 +1,21 @@
+# Three extensions pinned beside the address, and their card.
+size 1000 620
+wait 1200
+nobar
+open http://bread.localhost:8950/
+activate 0
+wait 2200
+move 223 400              # the edge of the sidebar
+down
+move 300 400 300
+up
+move 640 520 200
+extension extension-notes.png 4 Margin notes
+extension extension-colours.png - Colour picker
+extension extension-tides.png - Tide clock
+wait 400
+extensions
+wait 900
+screen extensions
+wait 300
+quit

@@ -322,6 +322,11 @@ def clip(args):
         sys.exit("nothing is left between --start and --end")
     # The end is held before the clip begins again: it can be read.
     kept[-1][1] += args.hold
+    # The pages a rehearsal says it turned to are beside its frames' folder.
+    told_pages = Path(args.frames) / "pages.txt"
+    if not args.page and told_pages.exists():
+        args.page = [str(Path(args.frames).parent / page)
+                     for page in told_pages.read_text().split("\n") if page]
     pages = pages_of(args.page)
     if args.turns:
         pages = turned(pages, [path for path, _ in kept], args.turns)
@@ -471,7 +476,7 @@ def main():
     one.add_argument("--page", metavar="PNG[@MS]", action="append",
                      help="a picture of the same part of the window with its page, to show "
                           "where the frames are clear, from that many ms on; again for "
-                          "another page later")
+                          "another page later. Without it, those of the script's `turn`s")
     one.add_argument("--turns", type=rect, metavar="X,Y,W,H",
                      help="the pages are in order, the next one each time this part of the "
                           "frames changes: the address")

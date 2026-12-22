@@ -1,0 +1,7 @@
+name,url,username,password,totp
+Tide tables,http://tides.localhost:8950/,tester@example.com,Slack-Water-At-0640-Quay,JBSWY3DPEHPK3PXP
+Harbour map,http://harbour.localhost:8950/,tester@example.com,password1,
+Boat notes,http://boats.localhost:8950/,tester,Two-Coats-Dry-Best-91,
+Bread log,http://bread.localhost:8950/,tester@example.com,Two-Coats-Dry-Best-91,
+Market days,http://market.localhost:8950/,stall-12,market12,
+Ferry times,http://ferry.localhost:8950/,tester@example.com,Last-Boat-Leaves-At-Nine,

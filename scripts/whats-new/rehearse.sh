@@ -22,13 +22,22 @@ printf '{ "appearance": "%s" }\n' "$mode" > "$profile/settings.json"
 # The profile last ran this version: no notice of an update shows.
 sed -n 's/^version = "\(.*\)"/{ "version": "\1" }/p' "$here/../../Cargo.toml" | head -1 \
     > "$profile/last-version.json"
+# A window that lets what is behind it through has our own colours there, and
+# nothing of the user's screen.
+behind=
+if grep -q '^glass ' "$script"; then
+    swiftc -o "$profile/backdrop" "$here/backdrop.swift"
+    "$profile/backdrop" &
+    behind=$!
+    sleep 1
+fi
 python3 "$here/pages.py" 8950 > /dev/null 2>&1 &
 sites=$!
 BROWSER_PROFILE="$profile" NAVI_REHEARSE="$script" NAVI_REHEARSE_OUT="$out" \
     "$program" > "$out/navi.log" 2>&1 &
 navi=$!
 # Whatever happens, neither is left running, and the profile goes.
-trap 'kill $navi $sites 2> /dev/null || true; sleep 1; rm -rf "$profile"' EXIT INT TERM
+trap 'kill $navi $sites $behind 2> /dev/null || true; sleep 1; rm -rf "$profile"' EXIT INT TERM
 # The system knows the process a moment after it starts.
 tries=0
 until osascript -e "tell application \"System Events\" to set frontmost of (first process whose unix id is $navi) to true" \

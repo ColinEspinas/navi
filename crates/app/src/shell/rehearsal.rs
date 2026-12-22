@@ -12,7 +12,7 @@
 //! others is not drawn, so it has to stay in front as it plays.
 //!
 //! The pointer and the fingers of a script are the window's alone: the
-//! system's pointer does not move. A step per line, `#` before a comment;
+//! system's pointer does not move, but for `touch`. A step per line, `#` before a comment;
 //! places and sizes in points from the window's top left corner; tabs
 //! counted from 0 in the space shown, folders and groups from 0 in the
 //! order of their rows.
@@ -27,16 +27,30 @@
 //! goto <space>                   counted from 0, at once
 //! plays <tab> <title…> [| <artist…>]
 //! download <host> <KB> <percent> <name…>, then `downloads` for their card
+//! extension <picture> <badge|-> <name…>   one that is pinned, its icon beside the
+//!                                script, then `extensions` for their card
+//! engine <bang>                  what is searched on, as g
+//! logins <file>                  those of a file beside the script are kept on this
+//!                                device: invented ones, in Chrome's columns
 //! nobar                          closes the command bar
 //! light | dark
+//! glass <clear|balanced|subtle>  the window is translucent, under this tint
+//! search [<text…>]               the command bar, with this typed in it
+//! carried | image <file>         an image is held over the bar, then let go
+//!                                there; the file is beside the script
 //! move <x> <y> [<ms>] | down | up
 //! swipe <dx> <ms>                two fingers sideways, where the pointer is
 //! scroll <dy> <ms>               what is under the pointer goes down by so much
 //! key <keystroke>                as tab, or cmd-t
 //! crop <x> <y> <width> <height>  what is written of the frames from here on
 //! shot <name>                    one frame, as <name>.png
-//! screen <name>                  the whole window with its page, whatever `crop` says
+//! screen <name> [<around>]       the whole window with its page, whatever `crop` says;
+//!                                with so much of what is around and behind it
 //! record <name> <ms>             the frames of the steps after it, in <name>/
+//! turn <screen>                  from here on the frames recorded are over this one
+//!                                of the `screen`s, for `clip`
+//! touch                          a click of the system's own where the pointer is, for
+//!                                what is in a page: only in a window that is in front
 //! wait <ms> | quit
 //! ```
 //!
@@ -44,11 +58,14 @@
 //! was in it: `012-0208ms-340x96.png`, for scripts/whats-new/media.py.
 
 use super::Shell;
-use crate::sidebar_folders::FolderAsk;
-use browser_core::{
-    Command, FolderId, OutlineRow, Placement, SpaceColor, SpaceIcon, TabId, settings::Appearance,
+use crate::{
+    command_bar::Listing, link_drop::ImageZone, pictures::Given, sidebar_folders::FolderAsk,
 };
-use engine::Media;
+use browser_core::{
+    Command, FolderId, OutlineRow, Placement, SpaceColor, SpaceIcon, TabId,
+    settings::{Appearance, Tint},
+};
+use engine::{Extension, ExtensionAction, Media};
 use gpui::{
     AsyncWindowContext, Context, InputEvent as _, Modifiers, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, ScrollSource,
@@ -58,7 +75,10 @@ use image::RgbaImage;
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -77,6 +97,8 @@ struct Recording {
     began: Instant,
     lasts: Duration,
     frames: Vec<Drawn>,
+    /// The pages under the frames, each from when.
+    pages: Vec<(String, Duration)>,
 }
 
 /// What is being written of the frames drawn.
@@ -87,17 +109,23 @@ struct Camera {
     /// What is kept of a frame, in points: x, y, width and height.
     crop: Option<[f32; 4]>,
     pointer: Point<Pixels>,
+    /// The folder of the script.
+    beside: PathBuf,
     /// The left button is held.
     pressed: bool,
     /// One frame to write, under this name.
     shot: Option<String>,
     recording: Option<Recording>,
+    /// The page the next recording starts over.
+    page: Option<String>,
 }
 
 /// How many recordings are still being written.
 static WRITING: AtomicUsize = AtomicUsize::new(0);
 
 thread_local! {
+    /// The extensions of the script, with what their buttons show.
+    static REHEARSED: RefCell<Vec<(Extension, ExtensionAction)>> = const { RefCell::new(Vec::new()) };
     static CAMERA: RefCell<Camera> = RefCell::new(Camera::default());
 }
 
@@ -172,7 +200,7 @@ fn drawn(window: &Window) -> Option<RgbaImage> {
 /// system's own tool. It is asked for by its number and not by its place, so
 /// that nothing lying over it is in the picture.
 #[cfg(target_os = "macos")]
-fn screen(name: &str, window: &Window) {
+fn screen(name: &str, around: f32, window: &Window) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     let Ok(handle) = HasWindowHandle::window_handle(window) else {
@@ -192,8 +220,25 @@ fn screen(name: &str, window: &Window) {
         objc2::msg_send![native, windowNumber]
     };
     let path = CAMERA.with_borrow(|camera| camera.out.join(format!("{name}.png")));
+    // What is behind a translucent window is in a picture of its place alone:
+    // the system draws it there, and not in the window.
+    let place = window.bounds();
+    let side = |at: Pixels, by: f32| f32::from(at) + by;
+    let (part, tells) = match around > 0. {
+        false => (format!("-l{number}"), "-o"),
+        true => (
+            format!(
+                "-R{},{},{},{}",
+                side(place.origin.x, -around),
+                side(place.origin.y, -around),
+                side(place.size.width, 2. * around),
+                side(place.size.height, 2. * around)
+            ),
+            "-x",
+        ),
+    };
     let taken = std::process::Command::new("screencapture")
-        .args(["-x", "-o", &format!("-l{number}")])
+        .args(["-x", tells, &part])
         .arg(&path)
         .spawn();
     match taken {
@@ -203,8 +248,25 @@ fn screen(name: &str, window: &Window) {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn screen(_name: &str, _window: &Window) {
+fn screen(_name: &str, _around: f32, _window: &Window) {
     eprintln!("rehearsal: the window with its page is only taken on a Mac");
+}
+
+/// Clicks with the system's pointer where the script's is. A page is drawn in
+/// a view of its own, which hears the system alone, and tells what the user
+/// did from what a script made up.
+fn touch(window: &Window) {
+    if !window.is_window_active() {
+        return eprintln!("rehearsal: the window is not in front, nothing is clicked");
+    }
+    let at = window.bounds().origin + CAMERA.with_borrow(|camera| camera.pointer);
+    let (x, y) = (f32::from(at.x) as i32, f32::from(at.y) as i32);
+    let clicked = std::process::Command::new("cliclick")
+        .arg(format!("c:{x},{y}"))
+        .spawn();
+    if let Err(error) = clicked {
+        eprintln!("rehearsal: no cliclick: {error}");
+    }
 }
 
 fn write(image: &RgbaImage, path: &Path) {
@@ -223,6 +285,16 @@ fn keep(recording: Recording) {
         // these.
         let _ = std::fs::remove_dir_all(&folder);
         let _ = std::fs::create_dir_all(&folder);
+        if !recording.pages.is_empty() {
+            let pages: String = recording
+                .pages
+                .iter()
+                .map(|(page, at)| format!("{page}.png@{}\n", at.as_millis()))
+                .collect();
+            if let Err(error) = std::fs::write(folder.join("pages.txt"), pages) {
+                eprintln!("rehearsal: {error}");
+            }
+        }
         let count = recording.frames.len();
         for (index, (at, (x, y), image)) in recording.frames.into_iter().enumerate() {
             let name = format!("{index:03}-{:04}ms-{x}x{y}.png", at.as_millis());
@@ -240,7 +312,10 @@ fn begin(script: &Path, window: &mut Window, cx: &mut Context<Shell>) {
         .map(PathBuf::from)
         .unwrap_or_else(|_| script.parent().map(PathBuf::from).unwrap_or_default());
     let _ = std::fs::create_dir_all(&out);
-    CAMERA.with_borrow_mut(|camera| camera.out = out);
+    CAMERA.with_borrow_mut(|camera| {
+        camera.out = out;
+        camera.beside = script.parent().map(PathBuf::from).unwrap_or_default();
+    });
     let steps: Vec<String> = std::fs::read_to_string(script)
         .inspect_err(|error| eprintln!("rehearsal: {}: {error}", script.display()))
         .unwrap_or_default()
@@ -274,16 +349,30 @@ async fn play(step: &str, shell: &WeakEntity<Shell>, cx: &mut AsyncWindowContext
         }
         "record" => {
             CAMERA.with_borrow_mut(|camera| {
+                let first = camera.page.take().map(|page| (page, Duration::ZERO));
                 camera.recording = Some(Recording {
                     name: words.get(1).unwrap_or(&"clip").to_string(),
                     began: Instant::now(),
                     lasts: ms(2),
                     frames: Vec::new(),
+                    pages: first.into_iter().collect(),
                 })
             });
             let _ = shell.update_in(cx, |_, window, _| window.refresh());
             // The steps after it are what it records.
             Duration::from_millis(16)
+        }
+        "touch" => {
+            let _ = cx.update(|window, _| touch(window));
+            Duration::from_millis(60)
+        }
+        "turn" => {
+            let page = words.get(1).unwrap_or(&"").to_string();
+            CAMERA.with_borrow_mut(|camera| match &mut camera.recording {
+                Some(recording) => recording.pages.push((page, recording.began.elapsed())),
+                None => camera.page = Some(page),
+            });
+            Duration::ZERO
         }
         "shot" => {
             let name = words.get(1).unwrap_or(&"shot").to_string();
@@ -293,7 +382,7 @@ async fn play(step: &str, shell: &WeakEntity<Shell>, cx: &mut AsyncWindowContext
         }
         "screen" => {
             let name = words.get(1).unwrap_or(&"screen").to_string();
-            let _ = cx.update(|window, _| screen(&name, window));
+            let _ = cx.update(|window, _| screen(&name, number(2), window));
             Duration::from_millis(900)
         }
         "move" => return glide(point(px(number(1)), px(number(2))), ms(3), cx).await,
@@ -489,6 +578,56 @@ impl Shell {
         });
     }
 
+    /// An extension that is on and pinned, after those there are. Its button
+    /// has `badge` over it, but for `-`.
+    fn rehearse_extension(
+        &mut self,
+        icon: &str,
+        badge: &str,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
+        let icon = CAMERA.with_borrow(|camera| camera.beside.join(icon));
+        let mut settings = self.browser.read(cx).settings().clone();
+        settings.set_extension_pinned(&name, true);
+        self.change_settings(settings, cx);
+        REHEARSED.with_borrow_mut(|rehearsed| {
+            let action = ExtensionAction {
+                title: name.clone(),
+                badge: badge.trim_matches('-').to_string(),
+                badge_color: Some(0xffd9_3a4a),
+                badge_text_color: Some(0xffff_ffff),
+                enabled: true,
+                icon: std::fs::read(&icon).ok().map(Arc::new),
+            };
+            rehearsed.push((
+                Extension {
+                    id: name.clone(),
+                    name,
+                    icon: Some(icon),
+                    popup: None,
+                    options: None,
+                    enabled: true,
+                    in_private: false,
+                    split_in_private: false,
+                    changes_privacy: false,
+                    overrides: Vec::new(),
+                },
+                action,
+            ));
+            let listed = rehearsed.iter().map(|(one, _)| one.clone()).collect();
+            self.extensions.set_listed(listed);
+            // The engine, which knows none of them, is not to be asked what
+            // they show.
+            let page = self.session.in_view_id().map(crate::pages::page_of);
+            let _ = self.extensions.actions_to_read(page, 2.);
+            let shown =
+                |(one, action): &(Extension, ExtensionAction)| (one.id.clone(), action.clone());
+            self.extensions
+                .take_actions(rehearsed.iter().map(shown).collect());
+        });
+    }
+
     /// Does one step on the shell. `None` when it is not one, or names a
     /// tab, a folder, an icon or a command there is not.
     fn rehearse(
@@ -568,6 +707,36 @@ impl Shell {
                 self.rehearse_download(first, &rest(4), size, percent, cx);
             }
             "downloads" => self.downloads_open = true,
+            "extension" => {
+                let (icon, badge, name) = (words.get(1)?, words.get(2)?, rest(3));
+                self.rehearse_extension(icon, badge, name, cx);
+            }
+            "extensions" => self.extensions.open(window.bounds()),
+            "engine" => {
+                let browser = self.browser.read(cx);
+                let mut settings = browser.settings().clone();
+                settings.set_search_engine(browser.search().with_bang(first)?);
+                self.change_settings(settings, cx);
+            }
+            "logins" => {
+                let file = CAMERA.with_borrow(|camera| camera.beside.join(first));
+                let csv = zeroize::Zeroizing::new(std::fs::read_to_string(file).ok()?);
+                let passwords = self.browser.read(cx).passwords().clone();
+                // The store opens the first time it is asked, away from the
+                // window.
+                passwords.update(cx, |passwords, cx| passwords.wake(cx));
+                cx.spawn(async move |_, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(600))
+                        .await;
+                    let importing =
+                        passwords.update(cx, |passwords, cx| passwords.import_local(csv, cx));
+                    if let Err(error) = importing.await {
+                        eprintln!("rehearsal: the logins are not kept: {error}");
+                    }
+                })
+                .detach();
+            }
             "nobar" => self.bar = None,
             "light" | "dark" => {
                 let mut settings = self.browser.read(cx).settings().clone();
@@ -576,6 +745,25 @@ impl Shell {
                     _ => Appearance::Dark,
                 };
                 self.change_settings(settings, cx);
+            }
+            "glass" => {
+                let mut settings = self.browser.read(cx).settings().clone();
+                settings.tint = Tint::ALL
+                    .into_iter()
+                    .find(|tint| tint.label().eq_ignore_ascii_case(first))?;
+                settings.translucent = Some(true);
+                self.change_settings(settings, cx);
+            }
+            "search" => {
+                self.bar = Some(Listing::Places);
+                self.command_bar
+                    .update(cx, |bar, cx| bar.reset(Listing::Places, &rest(1), cx));
+                self.offer_suggestions(cx);
+            }
+            "carried" => self.set_image_over(Some(ImageZone::Bar), cx),
+            "image" => {
+                let file = CAMERA.with_borrow(|camera| camera.beside.join(first));
+                self.image_dropped(Given::File(file), true, window, cx);
             }
             _ => return None,
         }
