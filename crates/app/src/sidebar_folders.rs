@@ -919,9 +919,9 @@ pub fn wash_fill(cx: &App) -> gpui::Rgba {
 }
 
 /// A folder shown as one card behind its rows, from `top` to `bottom` of
-/// the list, `shown` of the way in: one shape, with the corners of fndn's
-/// cards, so that no two layers of its fill add up where rows meet or pass
-/// each other.
+/// the list, `shown` of the way in: one shape, so that no two layers of its
+/// fill add up where rows meet or pass each other. Its corners are those of
+/// the rows, which reach its edges.
 pub fn card_layer(fill: gpui::Rgba, shown: f32, top: f32, bottom: f32) -> Option<AnyElement> {
     (shown > 0.).then(|| {
         div()
@@ -930,8 +930,31 @@ pub fn card_layer(fill: gpui::Rgba, shown: f32, top: f32, bottom: f32) -> Option
             .right_0()
             .top(px(top))
             .h(px(bottom - top))
-            .rounded(px(tokens::RADIUS_CARD))
+            .rounded(px(ROW_RADIUS))
             .bg(fill)
+            .opacity(shown)
+            .into_any_element()
+    })
+}
+
+/// How much of the ink the edge of a folder's card is: faint, and told from
+/// the canvas in light as in dark, where fndn's line is the canvas's own
+/// grey or near it.
+const CARD_EDGE: f32 = 0.09;
+
+/// The edge of a folder's card, over its rows: the fill of the one under the
+/// pointer would cover it. See [`card_layer`].
+pub fn card_edge(shown: f32, top: f32, bottom: f32, cx: &App) -> Option<AnyElement> {
+    (shown > 0.).then(|| {
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(px(top))
+            .h(px(bottom - top))
+            .rounded(px(ROW_RADIUS))
+            .border_1()
+            .border_color(faded(cx.theme().colors().ink, CARD_EDGE))
             .opacity(shown)
             .into_any_element()
     })

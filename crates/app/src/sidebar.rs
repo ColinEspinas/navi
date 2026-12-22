@@ -1253,17 +1253,25 @@ impl RenderOnce for Sidebar {
             window,
             cx,
         ) * fold.copy();
-        let mut layers: Vec<AnyElement> = regions
+        let cards: Vec<(f32, (f32, f32))> = regions
             .iter()
             .filter(|(.., depth)| *depth == 0)
             .filter_map(|(first, last, _)| span((row_keys[*first], row_keys[*last])))
-            .filter_map(|(top, bottom)| {
-                sidebar_folders::card_layer(card_fill, 1. - fold.copy(), top, bottom)
+            .map(|at| (1. - fold.copy(), at))
+            .chain(carded.and_then(span).map(|at| (card_shown, at)))
+            .collect();
+        let mut layers: Vec<AnyElement> = cards
+            .iter()
+            .filter_map(|&(shown, (top, bottom))| {
+                sidebar_folders::card_layer(card_fill, shown, top, bottom)
             })
             .collect();
-        layers.extend(carded.and_then(span).and_then(|(top, bottom)| {
-            sidebar_folders::card_layer(card_fill, card_shown, top, bottom)
-        }));
+        let edges: Vec<AnyElement> = cards
+            .iter()
+            .filter_map(|&(shown, (top, bottom))| {
+                sidebar_folders::card_edge(shown, top, bottom, cx)
+            })
+            .collect();
         layers.extend(washed.and_then(span).and_then(|(top, bottom)| {
             sidebar_folders::card_layer(sidebar_folders::wash_fill(cx), wash_shown, top, bottom)
         }));
@@ -1330,6 +1338,7 @@ impl RenderOnce for Sidebar {
                         .opacity(look.fade)
                         .children(layers)
                         .child(list)
+                        .children(edges)
                         .children(link_line),
                 )
                 // The row the keys go to is brought into view.
