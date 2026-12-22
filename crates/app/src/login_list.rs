@@ -9,6 +9,10 @@
 //! row of its own, to unlock it. It keeps nothing: the shell says what is
 //! in it and hears what is chosen.
 //!
+//! The passkeys that can answer the page come first, apart from the logins.
+//! While the page waits for one, the last row uses one that is not here: a
+//! phone's, or a security key's.
+//!
 //! Under a field for a one-time code, each row offers the code of a login.
 //! Under one for a new password, the list offers a strong one, shown whole
 //! as Safari and Chrome show it, another in its place, and says where it is
@@ -23,6 +27,7 @@ use browser_core::passwords::{
     local::Draft,
     manager::{ManagerId, Offered},
 };
+use engine::Passkey;
 use fndn::{
     ActiveTheme as _, Elevated as _, GlideList, Icon, IconName, OptionRow, elevation, tokens,
 };
@@ -48,6 +53,10 @@ pub type PressHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 /// A row of the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Row {
+    /// A passkey the page can be answered with.
+    Passkey(Passkey),
+    /// A passkey of a phone or a security key.
+    PasskeyElsewhere,
     Login(Offered),
     /// The one-time code of this login.
     Code(Offered),
@@ -64,6 +73,16 @@ pub enum Row {
     Unlock(ManagerId),
 }
 
+/// The groups of the list, with a rule between them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Group {
+    Passkeys,
+    Logins,
+    /// What is to be told apart from the logins of the page.
+    Apart,
+    Elsewhere,
+}
+
 /// How a row is drawn.
 struct Face {
     icon: IconName,
@@ -74,12 +93,13 @@ struct Face {
 }
 
 impl Row {
-    /// The row belongs to the second group, after a rule.
-    fn is_apart(&self) -> bool {
+    fn group(&self) -> Group {
         match self {
-            Row::Login(login) | Row::Code(login) => login.same_site,
-            Row::Unlock(_) | Row::Draft(_) => true,
-            Row::Strong { .. } | Row::Another => false,
+            Row::Passkey(_) => Group::Passkeys,
+            Row::PasskeyElsewhere => Group::Elsewhere,
+            Row::Login(login) | Row::Code(login) if login.same_site => Group::Apart,
+            Row::Unlock(_) | Row::Draft(_) => Group::Apart,
+            Row::Login(_) | Row::Code(_) | Row::Strong { .. } | Row::Another => Group::Logins,
         }
     }
 
@@ -91,6 +111,17 @@ impl Row {
             mono: false,
         };
         match self {
+            Row::Passkey(passkey) => {
+                let names = [&passkey.user_name, &passkey.display_name];
+                let name = names.into_iter().find(|name| !name.trim().is_empty());
+                let name = name.map_or("No username", |name| name.trim());
+                face(IconName::Key, name.to_string(), passkey_place(passkey))
+            }
+            Row::PasskeyElsewhere => face(
+                IconName::DeviceMobile,
+                "Use a passkey from another device".into(),
+                SharedString::default(),
+            ),
             Row::Login(login) => {
                 let name = match login.entry.username.as_str() {
                     "" => "No username".to_string(),
@@ -232,15 +263,28 @@ pub fn described(login: &Offered) -> SharedString {
     }
 }
 
+/// What a passkey's row says after the name. Chromium says where it is kept
+/// after a word for "passkey" and a dot of its own.
+fn passkey_place(passkey: &Passkey) -> SharedString {
+    let label = passkey.kept_in.as_str();
+    let place = label.rsplit_once('•').map_or(label, |(_, place)| place);
+    match place.trim() {
+        "" => "Passkey".into(),
+        // Chromium's own store, which it calls the user's Chrome profile.
+        place if place.contains("Chrome") => "Passkey · This device".into(),
+        place => format!("Passkey · {place}").into(),
+    }
+}
+
 impl RenderOnce for LoginList {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors();
         let shadows = cx.theme().shadows();
         let on_point = self.on_point.clone();
-        let faces: Vec<(bool, Face)> = self
+        let faces: Vec<(Group, Face)> = self
             .rows
             .iter()
-            .map(|row| (row.is_apart(), row.face()))
+            .map(|row| (row.group(), row.face()))
             .collect();
         let width = faces
             .iter()
@@ -252,12 +296,12 @@ impl RenderOnce for LoginList {
             .rule_bleed(px(tokens::SPACE_1))
             .highlighted(self.highlighted)
             .on_point(move |row, window, cx| on_point(row, window, cx));
-        let mut ruled = false;
-        for (at, (apart, face)) in faces.into_iter().enumerate() {
-            if apart && !ruled && at > 0 {
+        let mut before = None;
+        for (at, (group, face)) in faces.into_iter().enumerate() {
+            if before.is_some_and(|before| before != group) {
                 list = list.rule();
             }
-            ruled |= apart;
+            before = Some(group);
             let on_choose = self.on_choose.clone();
             let row = OptionRow::new(("login", at), face.name)
                 .height(OptionRow::HEIGHT_MD)
@@ -356,6 +400,34 @@ mod tests {
             Row::Code(nameless).face().name,
             "Code for accounts.example.com"
         );
+    }
+
+    #[test]
+    fn a_passkey_says_who_it_is_for_and_where_it_is_kept() {
+        let face = |user_name: &str, display_name: &str, kept_in: &str| {
+            let face = Row::Passkey(Passkey {
+                id: "AQID".into(),
+                user_name: user_name.into(),
+                display_name: display_name.into(),
+                kept_in: kept_in.into(),
+            })
+            .face();
+            (face.name.to_string(), face.description.to_string())
+        };
+        let said = |name: &str, place: &str| (name.to_string(), place.to_string());
+        assert_eq!(
+            face("ada@example.com", "Ada", "Passkey • Windows Hello"),
+            said("ada@example.com", "Passkey · Windows Hello")
+        );
+        assert_eq!(
+            face(" ", "Ada", "Passkey • your Chrome Profile"),
+            said("Ada", "Passkey · This device")
+        );
+        assert_eq!(
+            face("", "", "1Password"),
+            said("No username", "Passkey · 1Password")
+        );
+        assert_eq!(face("ada", "", ""), said("ada", "Passkey"));
     }
 
     #[test]

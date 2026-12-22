@@ -24,6 +24,11 @@
 //! and it is let go from where it was kept. It is not offered where nothing
 //! may be kept: in a private tab, or on a site never saved on.
 //!
+//! A page may wait for a passkey while its login field is used: the engine
+//! is asked for those that can answer it as the user goes into the field, and
+//! they are listed with the logins. The one chosen is used by the system,
+//! which asks for the finger or the code: the window never holds it.
+//!
 //! A site may ask the name first and the password on another page. The name
 //! given is remembered for a few minutes, for the password sent to the same
 //! site without one, as Chrome does.
@@ -45,7 +50,9 @@ use browser_core::{
         password_rules::PasswordRules,
     },
 };
-use engine::{Credentials, KeyPress, LoginField, LoginFrame, NewPasswordAsks, PageEvent, Rect};
+use engine::{
+    Credentials, KeyPress, LoginField, LoginFrame, NewPasswordAsks, PageEvent, Passkey, Rect,
+};
 use fndn::TextField;
 use fndn::layer::layer;
 use fndn::motion::{self, Timing};
@@ -162,6 +169,34 @@ struct Field {
     kind: Asked,
     /// Where it is in its page, in the units of the page's place.
     bounds: Rect,
+    passkeys: Passkeys,
+}
+
+/// The passkeys the page of a field waits for.
+#[derive(Clone, Default)]
+struct Passkeys {
+    /// Those that can answer it: none may be, and one of another device can
+    /// still. None when the page waits for no passkey.
+    found: Option<Vec<Passkey>>,
+    /// They came while a row was highlighted: they go under the rows there
+    /// were, so that none moves from under the pointer.
+    below: bool,
+}
+
+impl Passkeys {
+    /// The list with the passkeys, around the `rows` of logins.
+    fn around(&self, rows: Vec<Row>) -> Vec<Row> {
+        let Some(found) = &self.found else {
+            return rows;
+        };
+        let passkeys = found.iter().cloned().map(Row::Passkey);
+        let mut all: Vec<Row> = match self.below {
+            true => rows.into_iter().chain(passkeys).collect(),
+            false => passkeys.chain(rows).collect(),
+        };
+        all.push(Row::PasskeyElsewhere);
+        all
+    }
 }
 
 /// What the field the user is in asks for.
@@ -184,6 +219,11 @@ enum Asked {
 impl Asked {
     fn is_code(&self) -> bool {
         matches!(self, Asked::Kept(LoginField::OneTimeCode))
+    }
+
+    /// Whether a passkey can take the place of what it asks for.
+    fn takes_passkey(&self) -> bool {
+        matches!(self, Asked::Kept(_)) && !self.is_code()
     }
 }
 
@@ -220,6 +260,7 @@ impl Shell {
                 }
             }
             PageEvent::LoginFieldLeft => self.login_field_left(tab, window, cx),
+            PageEvent::Passkeys { at, passkeys } => self.passkeys_told(tab, at, passkeys, cx),
             PageEvent::SignedIn { at, login, current } => {
                 if let Some(origin) = LoginOrigin::of(&at.origin)
                     && self.may_keep(private, &origin, cx)
@@ -277,6 +318,20 @@ impl Shell {
         // as they come.
         let passwords = self.browser.read(cx).passwords().clone();
         passwords.update(cx, |passwords, cx| passwords.wake(cx));
+        // Those told for the same form stay until the answer comes: the list
+        // does not lose them and gain them again.
+        let passkeys = match self.logins.field.take() {
+            Some(field) if field.tab == tab && field.at == *at && kind.takes_passkey() => {
+                Passkeys {
+                    below: false,
+                    ..field.passkeys
+                }
+            }
+            _ => Passkeys::default(),
+        };
+        if kind.takes_passkey() {
+            self.engine.read_passkeys(pages::page_of(tab), at);
+        }
         self.logins.list_open = true;
         self.logins.field = Some(Field {
             tab,
@@ -284,10 +339,41 @@ impl Shell {
             origin,
             kind,
             bounds,
+            passkeys,
         });
         self.logins.highlighted = None;
         self.logins.list_pressed = false;
         self.logins.leaves += 1;
+        cx.notify();
+    }
+
+    /// The passkeys that can answer the document at `at`, asked for as the
+    /// user went into its field. The highlight stays on the row it is on.
+    fn passkeys_told(
+        &mut self,
+        tab: TabId,
+        at: &LoginFrame,
+        passkeys: &Option<Vec<Passkey>>,
+        cx: &mut Context<Self>,
+    ) {
+        let is_asked =
+            |field: &Field| field.tab == tab && field.at == *at && field.kind.takes_passkey();
+        if !self.logins.field.as_ref().is_some_and(is_asked) {
+            return;
+        }
+        let highlighted = match self.logins.highlighted {
+            Some(row) => self.rows(cx).into_iter().nth(row),
+            None => None,
+        };
+        if let Some(field) = &mut self.logins.field {
+            let before = &field.passkeys;
+            field.passkeys = Passkeys {
+                below: before.below || (highlighted.is_some() && before.found.is_none()),
+                found: passkeys.clone(),
+            };
+        }
+        self.logins.highlighted =
+            highlighted.and_then(|on| self.rows(cx).iter().position(|row| *row == on));
         cx.notify();
     }
 
@@ -691,7 +777,7 @@ impl Shell {
     }
 
     /// The rows of the list under the field the user was last in: the
-    /// logins the managers have for its origin, then the rest of its site,
+    /// passkeys the page can be answered with, the logins the managers have for its origin, then the rest of its site,
     /// then a row for each manager that is locked. Under a field for a new
     /// password, a strong one, and those made there before and never saved.
     fn rows(&self, cx: &App) -> Vec<Row> {
@@ -736,12 +822,10 @@ impl Shell {
         if let Some(name) = self.name_for(field.tab, &field.origin) {
             offered.sort_by_key(|login| (login.same_site, login.entry.username != name));
         }
-        offered
-            .into_iter()
-            .map(Row::Login)
-            .chain(drafts)
-            .chain(locked)
-            .collect()
+        let logins = offered.into_iter().map(Row::Login);
+        field
+            .passkeys
+            .around(logins.chain(drafts).chain(locked).collect())
     }
 
     /// The command to fill a password: fills the field the user was last
@@ -758,7 +842,13 @@ impl Shell {
         let site = field.origin.site();
         let passwords = self.browser.read(cx).passwords().clone();
         passwords.update(cx, |passwords, cx| passwords.wake(cx));
-        let rows = self.rows(cx);
+        // The page may wait for others by now.
+        if field.kind.takes_passkey() {
+            self.engine.read_passkeys(pages::page_of(tab), &field.at);
+        }
+        let mut rows = self.rows(cx);
+        // A passkey that is not here is no answer to the command.
+        rows.retain(|row| *row != Row::PasskeyElsewhere);
         let exact = rows
             .iter()
             .filter(|row| matches!(row, Row::Login(login) | Row::Code(login) if !login.same_site))
@@ -790,7 +880,14 @@ impl Shell {
         }
         self.close_login_list(cx);
         let passwords = self.browser.read(cx).passwords().clone();
+        let page = pages::page_of(field.tab);
         let (login, code) = match row {
+            Row::Passkey(passkey) => {
+                return self.engine.use_passkey(page, &field.at, passkey.id);
+            }
+            Row::PasskeyElsewhere => {
+                return self.engine.use_passkey_elsewhere(page, &field.at);
+            }
             // It is in the field already.
             Row::Strong { held: true, .. } | Row::Another => return,
             Row::Strong { password, .. } => {
@@ -807,8 +904,7 @@ impl Shell {
                     name: draft.username,
                     password: password.expose().to_string(),
                 };
-                self.engine
-                    .fill_login(pages::page_of(field.tab), &field.at, login);
+                self.engine.fill_login(page, &field.at, login);
                 return;
             }
             Row::Unlock(id @ (ManagerId::OnePassword | ManagerId::Local)) => {
@@ -1378,5 +1474,62 @@ impl Shell {
                 }
             });
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn passkey(id: &str) -> Passkey {
+        Passkey {
+            id: id.into(),
+            ..Passkey::default()
+        }
+    }
+
+    fn told(found: Option<Vec<Passkey>>, below: bool) -> Vec<Row> {
+        Passkeys { found, below }.around(vec![Row::Unlock(ManagerId::Bitwarden)])
+    }
+
+    #[test]
+    fn the_passkeys_come_first_and_the_one_of_another_device_last() {
+        assert_eq!(
+            told(Some(vec![passkey("1"), passkey("2")]), false),
+            [
+                Row::Passkey(passkey("1")),
+                Row::Passkey(passkey("2")),
+                Row::Unlock(ManagerId::Bitwarden),
+                Row::PasskeyElsewhere,
+            ]
+        );
+    }
+
+    #[test]
+    fn passkeys_that_come_late_move_no_row_that_is_there() {
+        assert_eq!(
+            told(Some(vec![passkey("1")]), true),
+            [
+                Row::Unlock(ManagerId::Bitwarden),
+                Row::Passkey(passkey("1")),
+                Row::PasskeyElsewhere,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_page_that_waits_for_none_is_offered_none() {
+        assert_eq!(told(None, false), [Row::Unlock(ManagerId::Bitwarden)]);
+        // It waits, and this computer has none for it.
+        assert_eq!(
+            told(Some(Vec::new()), false),
+            [Row::Unlock(ManagerId::Bitwarden), Row::PasskeyElsewhere]
+        );
+    }
+
+    #[test]
+    fn a_passkey_answers_a_name_or_a_password_and_no_code() {
+        assert!(Asked::Kept(LoginField::Password).takes_passkey());
+        assert!(!Asked::Kept(LoginField::OneTimeCode).takes_passkey());
     }
 }

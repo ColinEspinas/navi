@@ -18,51 +18,6 @@
 (report) => {
   'use strict';
   const apply = Reflect.apply;
-  // The passkeys of a login field are not offered in Chromium's own list
-  // over the field, which would cover the browser's: a page asking for
-  // them as the field is used ("conditional" mediation) is told the list
-  // cannot show them, and its asking waits until it gives up. The page's
-  // own passkey button still asks the system, as it always did.
-  const PublicKey = globalThis.PublicKeyCredential;
-  const credentials = globalThis.CredentialsContainer;
-  if (PublicKey && credentials) {
-    const resolved = Promise.resolve.bind(Promise);
-    const fenced = (target, name, handler) => {
-      const original = target[name];
-      if (typeof original === 'function') {
-        Object.defineProperty(target, name, {
-          value: new Proxy(original, handler),
-          writable: true,
-          configurable: true,
-          enumerable: Object.getOwnPropertyDescriptor(target, name).enumerable,
-        });
-      }
-    };
-    fenced(PublicKey, 'isConditionalMediationAvailable', {
-      apply: () => resolved(false),
-    });
-    fenced(PublicKey, 'getClientCapabilities', {
-      apply: (original, self, args) =>
-        apply(original, self, args).then((capabilities) => {
-          capabilities.conditionalGet = false;
-          return capabilities;
-        }),
-    });
-    fenced(credentials.prototype, 'get', {
-      apply: (original, self, args) => {
-        const options = args[0];
-        if (!options || options.mediation !== 'conditional' || !options.publicKey) {
-          return apply(original, self, args);
-        }
-        return new Promise((_, refuse) => {
-          const signal = options.signal;
-          if (!signal) return;
-          if (signal.aborted) return refuse(signal.reason);
-          signal.addEventListener('abort', () => refuse(signal.reason), { once: true });
-        });
-      },
-    });
-  }
   const getter = (prototype, name) => Object.getOwnPropertyDescriptor(prototype, name).get;
   const listen = EventTarget.prototype.addEventListener;
   const dispatch = EventTarget.prototype.dispatchEvent;

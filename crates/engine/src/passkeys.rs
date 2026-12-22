@@ -219,7 +219,7 @@ mod tests {
     fn a_passkey_is_read_with_the_texts_it_has() {
         let id = CString::new("AQID").expect("text");
         let name = CString::new("ada@example.com").expect("text");
-        let kept = CString::new("From iCloud Keychain").expect("text");
+        let kept = CString::new("Passkey • Apple Passwords").expect("text");
         let passkey = told(&RawPasskey {
             id: id.as_ptr().cast_mut(),
             user_name: name.as_ptr().cast_mut(),
@@ -232,7 +232,7 @@ mod tests {
                 id: "AQID".into(),
                 user_name: "ada@example.com".into(),
                 display_name: String::new(),
-                kept_in: "From iCloud Keychain".into(),
+                kept_in: "Passkey • Apple Passwords".into(),
             }
         );
     }

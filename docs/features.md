@@ -1129,8 +1129,16 @@ and Navi's own is used.
   Apple approved, and Navi is not one yet (see [Releasing](releasing.md)),
   so a site is told that this computer has no passkeys of its own. On
   Windows the system's own window (Windows Hello) asks; this is untested.
-  The passkeys a page offers under its login field are listed by Chromium,
-  apart from Navi's list of logins.
+- Passkeys under a login field: a page may wait for a passkey while its name
+  or password field is used (`mediation: "conditional"`). The list of logins
+  then has the passkeys that can answer it first, each with where it is kept
+  ("Passkey · Windows Hello"), and at its end "Use a passkey from another
+  device", which opens Chromium's dialog for a phone or a security key. The
+  passkey chosen is used by the system, which asks for the finger or the
+  code. Passkeys found after a row is highlighted go under the logins, so
+  that no row moves from under the pointer. "Fill password" fills no passkey
+  by itself. It takes Navi's own CEF; with another, Chromium's popup lists
+  them, over Navi's list.
 
 ## Addresses and cards
 

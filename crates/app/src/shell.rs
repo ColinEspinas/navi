@@ -2759,13 +2759,11 @@ impl Shell {
             | PageEvent::StrongPasswordHeld { .. }
             | PageEvent::UsernameGiven { .. }
             | PageEvent::LoginFieldLeft
+            | PageEvent::Passkeys { .. }
             | PageEvent::SignedIn { .. }
             | PageEvent::FormFieldEntered { .. }
             | PageEvent::FormFieldLeft
             | PageEvent::FormSent { .. } => {}
-            // Nothing asks for them yet: the list under a login field does,
-            // once it shows them.
-            PageEvent::Passkeys { .. } => {}
             PageEvent::Title(title) => {
                 // Where a private tab goes is not written down.
                 if !private {
