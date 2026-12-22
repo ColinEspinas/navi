@@ -297,7 +297,7 @@ impl Browser {
                 .chain(menu_keys()),
         );
         engine.take_unused_keys(keymap.page_first().map(keys::press_of_chord));
-        let search = mods.mods().search(settings.search());
+        let search = mods.mods().search_of(&settings);
         let layout = Arc::new(settings.arranged(mods.mods()));
         let blocking = cx.new(|cx| {
             Blocking::new(
@@ -681,7 +681,7 @@ impl Browser {
         let keys_changed = self.settings.keys != settings.keys;
         self.settings = settings;
         self.profile.save_settings(&self.settings);
-        self.search = self.mods.mods().search(self.settings.search());
+        self.search = self.mods.mods().search_of(&self.settings);
         if mods_changed {
             self.reload_mods(cx);
         } else if keys_changed {
@@ -727,7 +727,7 @@ impl Browser {
             // styles are taken by the pages already shown.
             self.engine.restyle_pages();
         }
-        self.search = self.mods.mods().search(self.settings.search());
+        self.search = self.mods.mods().search_of(&self.settings);
         self.follow_keys(cx);
         cx.emit(BrowserEvent::ModsChanged);
         self.follow_layout(cx);
@@ -1810,8 +1810,10 @@ fn open_window_with(
             crate::timing::reached(crate::timing::Step::WindowOpened);
         }
         // Links dragged onto the window from a page or another program,
-        // which open among its tabs: a mini window has none to show.
-        let drags = matches!(kind, WindowKind::Normal | WindowKind::Private)
+        // which open among its tabs, and images dragged onto its fields. A
+        // mini window has no tabs to show, and has the command bar all the
+        // same; the window of an app has neither.
+        let drags = (!matches!(kind, WindowKind::App(_)))
             .then(|| crate::link_drop::listen(window))
             .flatten();
         if let Some(mut drags) = drags {

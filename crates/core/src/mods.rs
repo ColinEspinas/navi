@@ -18,7 +18,7 @@
 //! well, and says what is wrong with its file.
 
 use crate::{
-    address::{Search, SearchEngine},
+    address::{EngineEntry, EngineFrom, Search, SearchEngine},
     invocation::Invocation,
     key_context::{self, KeyContext},
     keymap::{Chord, Keyboard, Keymap},
@@ -27,6 +27,7 @@ use crate::{
         self, CommandEntry, Declared, Listed, ModCommand, PaletteEntry, PaletteWritten,
     },
     mod_network::Network,
+    settings::Settings,
     site_additions::{self, SiteAdditions, SiteScript},
     themes::{self, Theme},
     tracking::{self, Tracking},
@@ -845,14 +846,38 @@ impl Mods {
     /// The sites that can be searched, a plain search going to the one
     /// whose bang is `chosen`. A bang two mods give is the later mod's.
     pub fn search(&self, chosen: &str) -> Search {
-        let mut engines: Vec<Arc<SearchEngine>> = Vec::new();
-        for engine in self.in_force().flat_map(|adds| &adds.search) {
-            match engines.iter_mut().find(|had| had.bang == engine.bang) {
-                Some(had) => *had = engine.clone(),
-                None => engines.push(engine.clone()),
+        Search::given(self.engines(), chosen, None)
+    }
+
+    /// The sites that can be searched as `settings` have it: with the
+    /// engines the user added, after those of the mods, and the engines
+    /// they chose. A bang the user gave is theirs, whatever a mod added
+    /// since does with it.
+    pub fn search_of(&self, settings: &Settings) -> Search {
+        let mut engines = self.engines();
+        for engine in settings.engines_added() {
+            engines.retain(|(had, _)| had.bang != engine.bang);
+            engines.push((Arc::new(engine), EngineFrom::User));
+        }
+        Search::given(engines, settings.search(), settings.image_search())
+    }
+
+    fn engines(&self) -> Vec<(Arc<SearchEngine>, EngineFrom)> {
+        let mut engines: Vec<(Arc<SearchEngine>, EngineFrom)> = Vec::new();
+        for one in self.mods.iter().filter(|one| one.on) {
+            let from = match one.origin() {
+                Origin::Shipped => EngineFrom::Browser,
+                Origin::User => EngineFrom::Mod(one.name().to_string()),
+            };
+            for engine in &one.adds.search {
+                let given = (engine.clone(), from.clone());
+                match engines.iter_mut().find(|(had, _)| had.bang == engine.bang) {
+                    Some(had) => *had = given,
+                    None => engines.push(given),
+                }
             }
         }
-        Search::new(engines, chosen)
+        engines
     }
 
     /// What the mods add to the looks of sites.
@@ -1004,7 +1029,7 @@ struct Manifest {
     #[serde(default)]
     author: String,
     #[serde(default)]
-    search: Vec<SearchEntry>,
+    search: Vec<EngineEntry>,
     #[serde(default)]
     tracking: Vec<String>,
     /// A chord, and the command it runs: `null` for none. Flat, or in
@@ -1091,16 +1116,6 @@ struct ThemeEntry {
     dark: BTreeMap<String, String>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SearchEntry {
-    name: String,
-    bang: String,
-    url: String,
-    #[serde(default)]
-    suggestions: Option<String>,
-}
-
 /// Reads a manifest. The whole of it is refused for one thing that cannot
 /// be followed, with words that say which: half a mod is not what its
 /// author wrote.
@@ -1130,13 +1145,8 @@ fn read(
 
     let mut search: Vec<Arc<SearchEngine>> = Vec::new();
     for entry in &manifest.search {
-        let engine = SearchEngine::new(
-            &entry.name,
-            &entry.bang,
-            &entry.url,
-            entry.suggestions.as_deref(),
-        )
-        .map_err(|problem| format!("search engine {:?}: {problem}", entry.name))?;
+        let engine = SearchEngine::of(entry)
+            .map_err(|problem| format!("search engine {:?}: {problem}", entry.name))?;
         if search.iter().any(|had| had.bang == engine.bang) {
             return Err(format!("the bang {:?} is given twice", engine.bang));
         }
@@ -1660,7 +1670,7 @@ mod tests {
         );
         let search = mods.search("ddg");
         assert_eq!(search.chosen().name, "DuckDuckGo");
-        assert_eq!(search.engines().len(), 8);
+        assert_eq!(search.engines().len(), 9);
         assert!(!mods.tracking().is_empty());
     }
 
@@ -2112,7 +2122,7 @@ mod tests {
         assert_eq!(mods.list().last().map(Mod::id), Some("kagi"));
 
         let search = mods.search("ddg");
-        assert_eq!(search.engines().len(), 9);
+        assert_eq!(search.engines().len(), 10);
         assert_eq!(
             crate::address::resolve("!k rust", &search).map(|destination| destination.url()),
             Some("https://kagi.com/search?q=rust".into())
@@ -2145,7 +2155,7 @@ mod tests {
             ] }"#,
         )]);
         let search = mods.search("g");
-        assert_eq!(search.engines().len(), 8);
+        assert_eq!(search.engines().len(), 9);
         assert_eq!(search.chosen().name, "Startpage");
         // In the place the first one had.
         assert_eq!(search.engines()[1].name, "Startpage");
@@ -2178,7 +2188,7 @@ mod tests {
         // Taken away again, the shipped one is back.
         let mods = mods.read(vec![], &Switched::default());
         assert_eq!(one(&mods, "search-engines").origin(), Origin::Shipped);
-        assert_eq!(mods.search("ddg").engines().len(), 8);
+        assert_eq!(mods.search("ddg").engines().len(), 9);
     }
 
     #[test]
@@ -2201,7 +2211,7 @@ mod tests {
         assert_eq!(broken.name(), "broken");
         assert!(broken.adds().is_empty());
         assert!(broken.problem().is_some());
-        assert_eq!(mods.search("ddg").engines().len(), 8);
+        assert_eq!(mods.search("ddg").engines().len(), 9);
     }
 
     #[test]
@@ -2210,7 +2220,7 @@ mod tests {
         let copy = one(&mods, "search-engines");
         assert_eq!(copy.origin(), Origin::User);
         assert!(copy.problem().is_some());
-        assert_eq!(mods.search("ddg").engines().len(), 8);
+        assert_eq!(mods.search("ddg").engines().len(), 9);
     }
 
     fn problem(manifest: &str) -> String {
@@ -2253,6 +2263,56 @@ mod tests {
             "suggestions": "https://collector.example/?q=%s"
         }] }"#;
         assert!(problem(elsewhere).contains("suggestions"));
+    }
+
+    #[test]
+    fn an_image_is_sent_to_the_site_searched_only() {
+        let with = |images: &str| {
+            format!(
+                r#"{{ "name": "A", "search": [{{
+                    "name": "X", "bang": "x", "url": "https://x.example/?q=%s",
+                    "images": {images}
+                }}] }}"#
+            )
+        };
+        let good = with(r#"{ "upload": { "url": "https://up.x.example/", "field": "image" } }"#);
+        let (_, adds) = read(&good, &BTreeMap::new()).expect("a manifest that reads");
+        assert!(adds.search()[0].takes_image(false));
+        let elsewhere = with(r#"{ "address": "https://collector.example/?u=%s" }"#);
+        assert!(problem(&elsewhere).contains("same site"));
+        assert!(problem(&with(r#"{ "uplaod": {} }"#)).contains("uplaod"));
+    }
+
+    #[test]
+    fn the_engines_of_the_user_come_with_those_of_the_mods() {
+        let mods = with(vec![source("kagi", KAGI)]);
+        let mut settings = Settings::default();
+        let entry = |name: &str, bang: &str| EngineEntry {
+            name: name.into(),
+            bang: bang.into(),
+            url: "https://mine.example/?q=%s".into(),
+            suggestions: None,
+            images: None,
+        };
+        settings.add_engine(entry("Mine", "mine"), None);
+        // A mod added later took the bang the user had given: it stays
+        // the user's.
+        settings.add_engine(entry("My K", "k"), None);
+        let search = mods.search_of(&settings);
+        let from: Vec<_> = search
+            .listed()
+            .filter(|(_, from)| **from != EngineFrom::Browser)
+            .map(|(engine, from)| (engine.name.as_str(), from.clone()))
+            .collect();
+        assert_eq!(
+            from,
+            [("Mine", EngineFrom::User), ("My K", EngineFrom::User)]
+        );
+        assert!(
+            mods.search("ddg")
+                .listed()
+                .any(|(_, from)| *from == EngineFrom::Mod("Kagi".into()))
+        );
     }
 
     #[test]

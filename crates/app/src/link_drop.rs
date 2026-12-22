@@ -1,11 +1,12 @@
-//! Links dragged onto a window from elsewhere: from a page, or from
-//! another program. Dropped on the tabs, each opens in a new tab where it
-//! was let go.
+//! Links and images dragged onto a window from elsewhere: from a page, or
+//! from another program. Links dropped on the tabs each open in a new tab
+//! where they were let go. An image dropped on a field the user searches in
+//! is searched with: see [`ImageZone`].
 //!
 //! The system tells the window of what is dragged over it, and the window
 //! takes it in place of the UI toolkit, which only knows of files and would
 //! follow every move of a drag it can do nothing with. The window then
-//! takes links, and files, which open as pages; nothing else. What it
+//! takes links, files, which open as pages, and images; nothing else. What it
 //! hears is passed on as [`LinkDrag`]s, which the shell follows: it has the
 //! tabs show where the links would land.
 //!
@@ -15,9 +16,9 @@
 //! from one of its own pages lasts. Each window has its own lists, and its
 //! own drags: they are kept by the window the system names.
 
-use crate::tab_drag::Slots;
+use crate::{pictures::Given, tab_drag::Slots};
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
-use gpui::{Pixels, Point, Window, point, px};
+use gpui::{Bounds, IntoElement, Pixels, Point, Styled as _, Window, canvas, point, px};
 use raw_window_handle::HasWindowHandle;
 use std::{
     cell::{Cell, RefCell},
@@ -27,18 +28,38 @@ use std::{
 /// A window, as the system names it.
 type WindowKey = usize;
 
-/// What happens to links dragged over the window. Points are in the
+/// A field an image is searched with when it is let go on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageZone {
+    /// The field of the command bar, over all else while it is open.
+    Bar,
+    /// The field of the new tab page.
+    NewTab,
+    /// The address field.
+    Address,
+}
+
+/// What happens to links and images dragged over the window. Points are in the
 /// window, as its elements are placed.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum LinkDrag {
-    /// Links are over the window, at this point.
-    Over(Point<Pixels>),
+    /// Links, an image, or an image that is a link too are over the window,
+    /// at this point.
+    Over {
+        pointer: Point<Pixels>,
+        links: bool,
+        /// The field the image would be searched with in, let go here.
+        image: Option<ImageZone>,
+    },
     /// They left it, or the drag ended elsewhere.
     Left,
     /// They were let go on the tabs: the addresses of the links, or the
     /// paths of the files, and the position among the tabs the first is to
     /// open at.
     Dropped { links: Vec<String>, position: usize },
+    /// An image was let go on a field, or a file that says it is one;
+    /// `ours` when it was dragged out of a page of the browser.
+    ImageDropped { image: Given, ours: bool },
 }
 
 /// Links dragged over the window, as a list of tabs is told of them.
@@ -50,12 +71,18 @@ pub struct LinksOver {
     pub drag: u64,
 }
 
+/// The fields that take an image, and where they are.
+type Zones = Vec<(ImageZone, Bounds<Pixels>)>;
+
 thread_local! {
     /// Where what the system tells of each window is passed on to.
     static SENDERS: RefCell<HashMap<WindowKey, UnboundedSender<LinkDrag>>> =
         RefCell::new(HashMap::new());
     /// The lists of tabs drawn in the last frame of each window.
     static LISTS: RefCell<HashMap<WindowKey, Vec<Slots>>> = RefCell::new(HashMap::new());
+    /// The fields that take an image drawn in the last frame of each window.
+    static ZONES: RefCell<HashMap<WindowKey, Zones>> =
+        RefCell::new(HashMap::new());
     /// The window being drawn: the lists drawn are its.
     static DRAWING: Cell<Option<WindowKey>> = const { Cell::new(None) };
 }
@@ -80,16 +107,28 @@ pub fn forget_lists(window: &Window) {
     DRAWING.set(key);
     if let Some(key) = key {
         LISTS.with_borrow_mut(|lists| lists.entry(key).or_default().clear());
+        ZONES.with_borrow_mut(|zones| zones.entry(key).or_default().clear());
+    }
+}
+
+/// Has the window take what is dragged over its pages too, or leave it to
+/// them, as they do otherwise. To be asked for while the command bar is open:
+/// it lies over a page, which would open the image dropped on the bar.
+pub fn cover_pages(window: &Window, covered: bool) {
+    if let Ok(handle) = HasWindowHandle::window_handle(window) {
+        platform::cover_pages(handle.as_raw(), covered);
     }
 }
 
 /// Forgets all that is kept of the window: it closed.
 pub fn forget_window(window: &Window) {
+    cover_pages(window, false);
     let key = HasWindowHandle::window_handle(window)
         .ok()
         .and_then(|handle| platform::key_of(handle.as_raw()));
     if let Some(key) = key {
         LISTS.with_borrow_mut(|lists| lists.remove(&key));
+        ZONES.with_borrow_mut(|zones| zones.remove(&key));
         SENDERS.with_borrow_mut(|senders| senders.remove(&key));
     }
 }
@@ -98,6 +137,63 @@ pub fn forget_window(window: &Window) {
 pub fn keep_list(slots: &Slots) {
     if let Some(key) = DRAWING.get() {
         LISTS.with_borrow_mut(|lists| lists.entry(key).or_default().push(slots.clone()));
+    }
+}
+
+/// Says that what this is laid over takes an image, as `zone`: a child of
+/// it, that draws nothing.
+pub fn image_zone(zone: ImageZone) -> impl IntoElement {
+    canvas(
+        move |bounds, _, _| {
+            if let Some(key) = DRAWING.get() {
+                ZONES.with_borrow_mut(|zones| zones.entry(key).or_default().push((zone, bounds)));
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// The field of `window` an image let go at `pointer` lands on. The command
+/// bar is over the others.
+fn image_landing(window: WindowKey, pointer: Point<Pixels>) -> Option<ImageZone> {
+    ZONES.with_borrow(|zones| {
+        let under = zones
+            .get(&window)?
+            .iter()
+            .filter(|(_, bounds)| bounds.contains(&pointer))
+            .map(|(zone, _)| *zone);
+        under.min_by_key(|zone| *zone != ImageZone::Bar)
+    })
+}
+
+/// What a drag carries that the window can take.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Carried {
+    links: bool,
+    image: bool,
+}
+
+impl Carried {
+    fn anything(self) -> bool {
+        self.links || self.image
+    }
+
+    /// Whether what is carried lands somewhere at `pointer`.
+    fn lands(self, window: WindowKey, pointer: Point<Pixels>) -> bool {
+        (self.image && image_landing(window, pointer).is_some())
+            || (self.links && landing(window, pointer).is_some())
+    }
+
+    fn over(self, window: WindowKey, pointer: Point<Pixels>) -> LinkDrag {
+        LinkDrag::Over {
+            pointer,
+            links: self.links,
+            image: image_landing(window, pointer).filter(|_| self.image),
+        }
     }
 }
 
@@ -137,9 +233,10 @@ fn at(x: f32, y: f32) -> Point<Pixels> {
 
 #[cfg(windows)]
 mod platform {
-    use super::{LinkDrag, WindowKey, at, landing, tell};
+    use super::{Carried, LinkDrag, WindowKey, at, image_landing, landing, tell};
+    use crate::pictures::{self, Given};
     use raw_window_handle::RawWindowHandle;
-    use std::{cell::Cell, ffi::c_void};
+    use std::{cell::Cell, ffi::c_void, path::PathBuf};
     use windows::{
         Win32::{
             Foundation::{HWND, POINT, POINTL},
@@ -173,6 +270,10 @@ mod platform {
         Some(handle.hwnd.get() as WindowKey)
     }
 
+    /// Nothing to do: the pages are windows of their own, with the place of
+    /// the bar cut out of them, and a drag over it is told to this window.
+    pub fn cover_pages(_: RawWindowHandle, _: bool) {}
+
     pub fn listen(handle: RawWindowHandle) -> Option<WindowKey> {
         let key = key_of(handle)?;
         let window = HWND(key as *mut c_void);
@@ -184,7 +285,7 @@ mod platform {
             let target: IDropTarget = LinkTarget {
                 window,
                 helper,
-                links: Cell::new(false),
+                carried: Cell::default(),
             }
             .into();
             // The toolkit's target goes: this one takes its place.
@@ -207,8 +308,8 @@ mod platform {
         window: HWND,
         /// Draws what the program the drag comes from gave to show of it.
         helper: Option<IDropTargetHelper>,
-        /// Whether what is dragged has links.
-        links: Cell<bool>,
+        /// What is dragged has of what the window takes.
+        carried: Cell<Carried>,
     }
 
     impl LinkTarget {
@@ -232,10 +333,10 @@ mod platform {
             at(point.x as f32 / scale, point.y as f32 / scale)
         }
 
-        /// What the system shows of links over `point`: a copy where they
+        /// What the system shows of a drag over `point`: a copy where it
         /// would land, nothing elsewhere.
         fn effect(&self, point: &POINTL) -> DROPEFFECT {
-            if self.links.get() && landing(self.key(), self.in_window(point)).is_some() {
+            if self.carried.get().lands(self.key(), self.in_window(point)) {
                 DROPEFFECT_COPY
             } else {
                 DROPEFFECT_NONE
@@ -255,7 +356,10 @@ mod platform {
             let data = data.ok()?;
             let links = links_in(data);
             log::debug!("{} links dragged onto the window", links.len());
-            self.links.set(!links.is_empty());
+            self.carried.set(Carried {
+                links: !links.is_empty(),
+                image: image_in(data).is_some(),
+            });
             // SAFETY: the system gives a place for the answer.
             unsafe { *effect = self.effect(point) };
             if let Some(helper) = &self.helper {
@@ -268,8 +372,9 @@ mod platform {
                     let _ = helper.DragEnter(self.window, data, &on_screen, *effect);
                 }
             }
-            if self.links.get() {
-                tell(self.key(), LinkDrag::Over(self.in_window(point)));
+            let carried = self.carried.get();
+            if carried.anything() {
+                tell(self.key(), carried.over(self.key(), self.in_window(point)));
             }
             Ok(())
         }
@@ -280,8 +385,9 @@ mod platform {
             point: &POINTL,
             effect: *mut DROPEFFECT,
         ) -> Result<()> {
-            if self.links.get() {
-                tell(self.key(), LinkDrag::Over(self.in_window(point)));
+            let carried = self.carried.get();
+            if carried.anything() {
+                tell(self.key(), carried.over(self.key(), self.in_window(point)));
             }
             // SAFETY: as above.
             unsafe { *effect = self.effect(point) };
@@ -305,7 +411,7 @@ mod platform {
                     let _ = helper.DragLeave();
                 }
             }
-            if self.links.replace(false) {
+            if self.carried.take().anything() {
                 tell(self.key(), LinkDrag::Left);
             }
             Ok(())
@@ -319,7 +425,10 @@ mod platform {
             effect: *mut DROPEFFECT,
         ) -> Result<()> {
             let data = data.ok()?;
-            let position = landing(self.key(), self.in_window(point)).filter(|_| self.links.get());
+            let pointer = self.in_window(point);
+            let carried = self.carried.get();
+            let position = landing(self.key(), pointer).filter(|_| carried.links);
+            let on_field = carried.image && image_landing(self.key(), pointer).is_some();
             // SAFETY: as above.
             unsafe { *effect = self.effect(point) };
             if let Some(helper) = &self.helper {
@@ -332,7 +441,13 @@ mod platform {
                     let _ = helper.Drop(data, &on_screen, *effect);
                 }
             }
-            if self.links.replace(false) {
+            if self.carried.take().anything() {
+                if let Some(image) = on_field.then(|| image_in(data)).flatten() {
+                    // The system does not say whose drag it is: the image is
+                    // taken as from another program.
+                    tell(self.key(), LinkDrag::ImageDropped { image, ours: false });
+                    return Ok(());
+                }
                 let links = links_in(data);
                 match position {
                     Some(position) if !links.is_empty() => {
@@ -357,6 +472,50 @@ mod platform {
             }
         }
         files_of(data)
+    }
+
+    /// The image `data` carries: a file that is one, the picture itself, or
+    /// the image of a page by its address.
+    fn image_in(data: &IDataObject) -> Option<Given> {
+        let files = files_of(data).into_iter().map(PathBuf::from);
+        if let Some(file) = files.into_iter().find(|file| pictures::is_image(file)) {
+            return Some(Given::File(file));
+        }
+        // SAFETY: the names are nul-ended texts.
+        let (html, png) = unsafe {
+            (
+                RegisterClipboardFormatW(w!("HTML Format")),
+                RegisterClipboardFormatW(w!("PNG")),
+            )
+        };
+        let bytes = |format: u32| bytes_of(data, u16::try_from(format).ok()?);
+        let address =
+            bytes(html).and_then(|html| pictures::in_html(&String::from_utf8_lossy(&html)));
+        match (bytes(png).filter(|png| !png.is_empty()), address) {
+            (Some(bytes), address) => Some(Given::Content {
+                bytes,
+                name: None,
+                address,
+            }),
+            (None, Some(address)) => Some(Given::Address(address)),
+            (None, None) => None,
+        }
+    }
+
+    /// What `data` carries of the kind `kind`, if any.
+    fn bytes_of(data: &IDataObject, kind: u16) -> Option<Vec<u8>> {
+        // SAFETY: the memory is locked while it is read, and within its size;
+        // the medium is released once read.
+        unsafe {
+            let mut medium = data.GetData(&format(kind)).ok()?;
+            let memory = medium.u.hGlobal;
+            let start = GlobalLock(memory) as *const u8;
+            let bytes = (!start.is_null())
+                .then(|| std::slice::from_raw_parts(start, GlobalSize(memory)).to_vec());
+            let _ = GlobalUnlock(memory);
+            ReleaseStgMedium(&mut medium);
+            bytes
+        }
     }
 
     fn format(format: u16) -> FORMATETC {
@@ -414,7 +573,8 @@ mod platform {
 
 #[cfg(target_os = "macos")]
 mod platform {
-    use super::{LinkDrag, WindowKey, at, landing, tell};
+    use super::{Carried, LinkDrag, WindowKey, at, image_landing, landing, tell};
+    use crate::pictures::{self, Given};
     use objc2::{
         class, ffi, msg_send,
         rc::Retained,
@@ -423,13 +583,34 @@ mod platform {
     };
     use objc2_foundation::{NSArray, NSPoint, NSRect, NSString};
     use raw_window_handle::RawWindowHandle;
-    use std::cell::Cell;
+    use std::{
+        cell::{Cell, RefCell},
+        collections::HashSet,
+    };
 
     thread_local! {
-        /// Whether what is dragged over the window has links: read once, as
-        /// it comes in.
-        static LINKS: Cell<bool> = const { Cell::new(false) };
+        /// What is dragged over the window has of what it takes: read once,
+        /// as it comes in.
+        static CARRIED: Cell<Carried> = const {
+            Cell::new(Carried {
+                links: false,
+                image: false,
+            })
+        };
     }
+
+    /// The kinds of picture a program gives with what is dragged out of it,
+    /// the ones that lose nothing first.
+    const PICTURES: [&str; 5] = [
+        "public.png",
+        "public.jpeg",
+        "com.compuserve.gif",
+        "org.webmproject.webp",
+        "public.tiff",
+    ];
+    /// The kinds of the piece of page an image is dragged with. Chromium has
+    /// one of its own for an image alone, so that nobody takes it for text.
+    const HTML: [&str; 2] = ["public.html", "org.chromium.image-html"];
 
     /// What the system is told of a drag: nothing to be done, or a copy.
     const NONE: usize = 0;
@@ -448,9 +629,68 @@ mod platform {
         (!window.is_null()).then_some(window as WindowKey)
     }
 
+    /// The window a drag is told to: `this`, or the one it is the view of.
+    /// See [`cover_pages`].
+    fn window_of(this: &AnyObject) -> &AnyObject {
+        // SAFETY: `this` is a live window, or a live view, which is told of
+        // drags only while it is in one.
+        unsafe {
+            let is_view: bool = msg_send![this, isKindOfClass: class!(NSView)];
+            if !is_view {
+                return this;
+            }
+            let window: *mut AnyObject = msg_send![this, window];
+            window.as_ref().unwrap_or(this)
+        }
+    }
+
     /// The window a drag is told to, as this module keeps it.
     fn key(window: &AnyObject) -> WindowKey {
         std::ptr::from_ref(window) as WindowKey
+    }
+
+    /// The kinds of content the window is told of drags of.
+    fn types_taken() -> Retained<NSArray<NSString>> {
+        let types: Vec<_> = ["public.url", "public.file-url"]
+            .iter()
+            .chain(&HTML)
+            .chain(&PICTURES)
+            .map(|kind| NSString::from_str(kind))
+            .collect();
+        NSArray::from_retained_slice(&types)
+    }
+
+    /// The system tells a drag to the frontmost view under the pointer that
+    /// asked for its kind. The toolkit's view is over the pages and asks for
+    /// nothing, so a page gets what is dragged over what is drawn on it. Here
+    /// the toolkit's view asks for the kinds the window takes, for as long as
+    /// the pages are covered.
+    pub fn cover_pages(handle: RawWindowHandle, covered: bool) {
+        thread_local! {
+            /// The views that ask: asked again only as that changes, not at
+            /// each frame.
+            static ASKING: RefCell<HashSet<usize>> = RefCell::default();
+        }
+        let RawWindowHandle::AppKit(handle) = handle else {
+            return;
+        };
+        let view = handle.ns_view.as_ptr() as usize;
+        let changed = ASKING.with_borrow_mut(|asking| match covered {
+            true => asking.insert(view),
+            false => asking.remove(&view),
+        });
+        if !changed {
+            return;
+        }
+        // SAFETY: the view is the window's, live on this thread.
+        unsafe {
+            let view = handle.ns_view.as_ptr().cast::<AnyObject>();
+            if covered {
+                let _: () = msg_send![view, registerForDraggedTypes: &*types_taken()];
+            } else {
+                let _: () = msg_send![view, unregisterDraggedTypes];
+            }
+        }
     }
 
     pub fn listen(handle: RawWindowHandle) -> Option<WindowKey> {
@@ -465,26 +705,25 @@ mod platform {
             let view = handle.ns_view.as_ptr().cast::<AnyObject>();
             let window: *mut AnyObject = msg_send![view, window];
             let window = window.as_ref()?;
-            let class = std::ptr::from_ref(window.class()).cast_mut();
-            let replace = |selector: Sel, method: Imp, types: &std::ffi::CStr| {
-                ffi::class_replaceMethod(class, selector, method, types.as_ptr());
-            };
             type Answer = extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> usize;
             type Told = extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject);
             type Done = extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> Bool;
             let answer = |method: Answer| std::mem::transmute::<Answer, Imp>(method);
             let told = |method: Told| std::mem::transmute::<Told, Imp>(method);
             let done = |method: Done| std::mem::transmute::<Done, Imp>(method);
-            replace(sel!(draggingEntered:), answer(dragging_entered), c"Q@:@");
-            replace(sel!(draggingUpdated:), answer(dragging_updated), c"Q@:@");
-            replace(sel!(draggingExited:), told(dragging_exited), c"v@:@");
-            replace(sel!(performDragOperation:), done(perform_drag), c"B@:@");
-            replace(sel!(concludeDragOperation:), told(dragging_exited), c"v@:@");
-            let types = NSArray::from_retained_slice(&[
-                NSString::from_str("public.url"),
-                NSString::from_str("public.file-url"),
-            ]);
-            let _: () = msg_send![window, registerForDraggedTypes: &*types];
+            // The window, and its view for when it covers the pages.
+            for class in [window.class(), (*view).class()] {
+                let class = std::ptr::from_ref(class).cast_mut();
+                let replace = |selector: Sel, method: Imp, types: &std::ffi::CStr| {
+                    ffi::class_replaceMethod(class, selector, method, types.as_ptr());
+                };
+                replace(sel!(draggingEntered:), answer(dragging_entered), c"Q@:@");
+                replace(sel!(draggingUpdated:), answer(dragging_updated), c"Q@:@");
+                replace(sel!(draggingExited:), told(dragging_exited), c"v@:@");
+                replace(sel!(performDragOperation:), done(perform_drag), c"B@:@");
+                replace(sel!(concludeDragOperation:), told(dragging_exited), c"v@:@");
+            }
+            let _: () = msg_send![window, registerForDraggedTypes: &*types_taken()];
         }
         Some(key)
     }
@@ -508,6 +747,23 @@ mod platform {
         }
     }
 
+    /// The address of a link, or of a file by its path. Finder gives its files
+    /// by a number the disk knows them by, `file:///.file/id=…`, which says
+    /// neither their name nor what they are.
+    pub(super) fn address_of(url: &AnyObject) -> Option<String> {
+        // SAFETY: `url` is an NSURL; one that is no file has no path to give.
+        unsafe {
+            let is_file: bool = msg_send![url, isFileURL];
+            let by_path: Option<Retained<AnyObject>> = match is_file {
+                true => msg_send![url, filePathURL],
+                false => None,
+            };
+            let url = by_path.as_deref().unwrap_or(url);
+            let text: Option<Retained<NSString>> = msg_send![url, absoluteString];
+            text.map(|text| text.to_string())
+        }
+    }
+
     /// The addresses of the links, or files, that a drag carries.
     fn links_in(info: *mut AnyObject) -> Vec<String> {
         // SAFETY: the pasteboard is the drag's; what it reads are URLs.
@@ -521,13 +777,63 @@ mod platform {
             let Some(urls) = urls else {
                 return Vec::new();
             };
-            urls.iter()
-                .filter_map(|url| {
-                    let text: Option<Retained<NSString>> = msg_send![&*url, absoluteString];
-                    text.map(|text| text.to_string())
-                })
-                .collect()
+            urls.iter().filter_map(|url| address_of(&url)).collect()
         }
+    }
+
+    /// The image a drag carries: a file that is one, the picture itself, or
+    /// the image of a page by its address. The picture is read only for the
+    /// `whole` of it: that there is one says enough while it is carried.
+    fn image_in(info: *mut AnyObject, links: &[String], whole: bool) -> Option<Given> {
+        let file = links
+            .iter()
+            .filter_map(|link| url::Url::parse(link).ok())
+            .filter(|url| url.scheme() == "file")
+            .filter_map(|url| url.to_file_path().ok())
+            .find(|path| pictures::is_image(path));
+        if let Some(file) = file {
+            return Some(Given::File(file));
+        }
+        // SAFETY: the pasteboard is the drag's; what it gives for a kind of
+        // content is data, read while it is held.
+        unsafe {
+            let pasteboard: *mut AnyObject = msg_send![info, draggingPasteboard];
+            let pasteboard = pasteboard.as_ref()?;
+            let bytes = |kind: &str| -> Option<Vec<u8>> {
+                let kind = NSString::from_str(kind);
+                let data: Option<Retained<AnyObject>> = msg_send![pasteboard, dataForType: &*kind];
+                let data = data?;
+                let length: usize = msg_send![&*data, length];
+                let start: *const std::ffi::c_void = msg_send![&*data, bytes];
+                (!start.is_null() && length > 0)
+                    .then(|| std::slice::from_raw_parts(start.cast::<u8>(), length).to_vec())
+            };
+            let address = HTML
+                .iter()
+                .find_map(|kind| pictures::in_html(&String::from_utf8_lossy(&bytes(kind)?)));
+            let kinds = NSArray::from_retained_slice(&PICTURES.map(NSString::from_str));
+            let kind: Option<Retained<NSString>> =
+                msg_send![pasteboard, availableTypeFromArray: &*kinds];
+            match (kind, address) {
+                (Some(kind), address) => Some(Given::Content {
+                    bytes: match whole {
+                        true => bytes(&kind.to_string())?,
+                        false => Vec::new(),
+                    },
+                    name: None,
+                    address,
+                }),
+                (None, Some(address)) => Some(Given::Address(address)),
+                (None, None) => None,
+            }
+        }
+    }
+
+    /// Whether a drag started in a window of this program.
+    fn is_ours(info: *mut AnyObject) -> bool {
+        // SAFETY: `info` is the system's account of the drag.
+        let source: *mut AnyObject = unsafe { msg_send![info, draggingSource] };
+        !source.is_null()
     }
 
     extern "C-unwind" fn dragging_entered(
@@ -535,17 +841,23 @@ mod platform {
         selector: Sel,
         info: *mut AnyObject,
     ) -> usize {
-        LINKS.set(!links_in(info).is_empty());
+        let links = links_in(info);
+        CARRIED.set(Carried {
+            image: image_in(info, &links, false).is_some(),
+            links: !links.is_empty(),
+        });
         dragging_updated(this, selector, info)
     }
 
     extern "C-unwind" fn dragging_updated(this: &AnyObject, _: Sel, info: *mut AnyObject) -> usize {
-        if !LINKS.get() {
+        let this = window_of(this);
+        let carried = CARRIED.get();
+        if !carried.anything() {
             return NONE;
         }
         let pointer = position(this, info);
-        tell(key(this), LinkDrag::Over(pointer));
-        if landing(key(this), pointer).is_some() {
+        tell(key(this), carried.over(key(this), pointer));
+        if carried.lands(key(this), pointer) {
             COPY
         } else {
             NONE
@@ -553,18 +865,29 @@ mod platform {
     }
 
     extern "C-unwind" fn dragging_exited(this: &AnyObject, _: Sel, _: *mut AnyObject) {
-        if LINKS.replace(false) {
+        let this = window_of(this);
+        if CARRIED.take().anything() {
             tell(key(this), LinkDrag::Left);
         }
     }
 
     extern "C-unwind" fn perform_drag(this: &AnyObject, _: Sel, info: *mut AnyObject) -> Bool {
-        let links = if LINKS.replace(false) {
-            links_in(info)
-        } else {
-            Vec::new()
+        let this = window_of(this);
+        let carried = CARRIED.take();
+        let links = match carried.anything() {
+            true => links_in(info),
+            false => Vec::new(),
         };
-        match landing(key(this), position(this, info)) {
+        let pointer = position(this, info);
+        if carried.image
+            && image_landing(key(this), pointer).is_some()
+            && let Some(image) = image_in(info, &links, true)
+        {
+            let ours = is_ours(info);
+            tell(key(this), LinkDrag::ImageDropped { image, ours });
+            return Bool::YES;
+        }
+        match landing(key(this), pointer) {
             Some(position) if !links.is_empty() => {
                 tell(key(this), LinkDrag::Dropped { links, position });
                 Bool::YES
@@ -581,11 +904,82 @@ mod platform {
 mod platform {
     use super::WindowKey;
 
+    pub fn cover_pages(_: raw_window_handle::RawWindowHandle, _: bool) {}
+
     pub fn key_of(_: raw_window_handle::RawWindowHandle) -> Option<WindowKey> {
         None
     }
 
     pub fn listen(_: raw_window_handle::RawWindowHandle) -> Option<WindowKey> {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{bounds, size};
+
+    /// As Finder gives the files dragged out of it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_file_known_by_its_number_is_told_by_its_path() {
+        use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
+        use objc2_foundation::NSString;
+        let path = std::env::temp_dir().join(format!("dropped {}.png", std::process::id()));
+        std::fs::write(&path, b"a picture").expect("a file");
+        // SAFETY: NSURL's own methods, with the arguments they take.
+        let (by_number, link) = unsafe {
+            let text = NSString::from_str(&path.to_string_lossy());
+            let url: Retained<AnyObject> = msg_send![class!(NSURL), fileURLWithPath: &*text];
+            let by_number: Retained<AnyObject> = msg_send![&*url, fileReferenceURL];
+            let text = NSString::from_str("https://a.com/b.png");
+            let link: Retained<AnyObject> = msg_send![class!(NSURL), URLWithString: &*text];
+            (by_number, link)
+        };
+        let told = platform::address_of(&by_number).expect("an address");
+        std::fs::remove_file(&path).expect("the file gone");
+        let told = url::Url::parse(&told).expect("a url");
+        let told = told.to_file_path().expect("a path");
+        assert_eq!(told.file_name(), path.file_name());
+        assert!(crate::pictures::is_image(&told));
+        assert_eq!(
+            platform::address_of(&link).as_deref(),
+            Some("https://a.com/b.png")
+        );
+    }
+
+    #[test]
+    fn an_image_lands_on_the_bar_before_the_fields_under_it() {
+        let window: WindowKey = 7;
+        let field = |y: f32| bounds(at(100., y), size(px(300.), px(40.)));
+        ZONES.with_borrow_mut(|zones| {
+            zones.insert(
+                window,
+                vec![
+                    (ImageZone::Address, field(0.)),
+                    (ImageZone::NewTab, field(200.)),
+                    (ImageZone::Bar, field(200.)),
+                ],
+            )
+        });
+        assert_eq!(image_landing(window, at(150., 210.)), Some(ImageZone::Bar));
+        assert_eq!(
+            image_landing(window, at(150., 10.)),
+            Some(ImageZone::Address)
+        );
+        assert_eq!(image_landing(window, at(150., 100.)), None);
+        assert_eq!(image_landing(8, at(150., 210.)), None);
+        let image = Carried {
+            links: false,
+            image: true,
+        };
+        let link = Carried {
+            links: true,
+            image: false,
+        };
+        assert!(image.lands(window, at(150., 210.)));
+        // A link let go on a field goes nowhere.
+        assert!(!link.lands(window, at(150., 210.)));
     }
 }

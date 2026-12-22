@@ -100,6 +100,11 @@ pub enum Op {
     FocusPage(PageId),
     FocusHost(HostWindow),
     Navigate(PageId, String),
+    ImageOfPage {
+        id: FetchId,
+        page: PageId,
+        url: String,
+    },
     GoBack(PageId),
     GoForward(PageId),
     Stop(PageId),
@@ -1315,6 +1320,24 @@ fn carry_out(op: Op) {
             if platform::in_front(host) {
                 state(|state| state.keyboard = None);
                 platform::focus(host);
+            }
+        }
+        Op::ImageOfPage { id, page, url } => {
+            let host = state(|state| state.pages.get(&page)?.browser.clone())
+                .and_then(|browser| browser.host());
+            // CEF says nothing of an address it cannot read.
+            match host.filter(|_| url::Url::parse(&url).is_ok()) {
+                Some(host) => {
+                    let mut read = ImageOfPageRead::new(id);
+                    host.download_image(
+                        Some(&CefString::from(url.as_str())),
+                        0,
+                        0,
+                        0,
+                        Some(&mut read),
+                    );
+                }
+                None => send(Event::ImageOfPage(id, None)),
             }
         }
         Op::Navigate(page, url) => {
@@ -3450,6 +3473,48 @@ wrap_download_image_callback! {
     }
 }
 
+wrap_download_image_callback! {
+    struct ImageOfPageRead {
+        id: FetchId,
+    }
+
+    impl DownloadImageCallback {
+        fn on_download_image_finished(
+            &self,
+            _image_url: Option<&CefString>,
+            http_status_code: c_int,
+            image: Option<&mut Image>,
+        ) {
+            let bitmap = image.and_then(|image| bitmap_of(image));
+            if bitmap.is_none() {
+                log::debug!("an image of a page was not read: status {http_status_code}");
+            }
+            send(Event::ImageOfPage(self.id, bitmap));
+        }
+    }
+}
+
+/// The points of an image CEF read, as they are drawn at its own size.
+fn bitmap_of(image: &Image) -> Option<crate::Bitmap> {
+    let (mut width, mut height) = (0, 0);
+    let points = image.as_bitmap(
+        1.,
+        ColorType::RGBA_8888,
+        AlphaType::POSTMULTIPLIED,
+        Some(&mut width),
+        Some(&mut height),
+    )?;
+    let mut rgba = vec![0u8; points.size()];
+    let read = points.data(Some(&mut rgba), 0);
+    let (width, height) = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
+    let whole = read == rgba.len() && read as u64 == u64::from(width) * u64::from(height) * 4;
+    (whole && read > 0).then_some(crate::Bitmap {
+        width,
+        height,
+        rgba,
+    })
+}
+
 wrap_load_handler! {
     struct PageLoad {
         page: PageId,
@@ -4930,6 +4995,10 @@ wrap_request_handler! {
                 local_files::handler_for(self.page, &CefString::from(&request.url()).to_string())
             {
                 return Some(local);
+            }
+            // The search with an image the user sent the page off with.
+            if let Some(form) = crate::forms::handler_for(self.page, request) {
+                return Some(form);
             }
             // A page that could not be had over HTTPS is not had over HTTP
             // either, while pages are kept to HTTPS.

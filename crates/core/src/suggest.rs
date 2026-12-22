@@ -2,12 +2,13 @@
 
 use crate::{
     BuiltIn, Command, History, Session, Tab, TabId,
-    address::{self, Destination, Search},
+    address::{self, Destination, Search, SearchEngine},
     closed_window::ClosedWindow,
     history::Timestamp,
     mod_commands::PaletteEntry,
     settings_sections::{self, Place},
 };
+use std::sync::Arc;
 
 /// How many open tabs are offered at most, so that they never crowd out the rest.
 const TABS_OFFERED: usize = 3;
@@ -79,6 +80,66 @@ pub enum Suggestion {
     Setting(&'static Place),
     /// Reopen what was closed: a tab of the window, or a window.
     Reopen(Closed),
+    /// Search with the image in the bar on this engine, and with these
+    /// words when it takes some.
+    SearchImage {
+        engine: Arc<SearchEngine>,
+        words: String,
+    },
+}
+
+/// What the command bar offers while it has an image.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WithImage {
+    /// A search with it on each engine that takes it, the one Enter should
+    /// go to first.
+    pub rows: Vec<Suggestion>,
+    /// Said over the rows when the engine that would have been searched
+    /// does not take it: the user picks another, and nothing is sent to one
+    /// they did not see.
+    pub cannot: Option<String>,
+}
+
+/// The searches to offer with an image in the bar, for the words typed
+/// beside it: on the engine a bang names, or the one images are searched
+/// on, then on the others that take it. `on_the_web` says whether the image
+/// has an address a site could fetch it at.
+pub fn with_image(input: &str, search: &Search, on_the_web: bool) -> WithImage {
+    let (named, words) = address::without_bang(input, search);
+    let wanted = named.unwrap_or_else(|| {
+        search
+            .chosen_for_images()
+            .unwrap_or_else(|| search.chosen())
+            .clone()
+    });
+    let mut taking = search.taking_image(on_the_web);
+    let cannot = match taking.iter().position(|engine| *engine == wanted) {
+        Some(at) => {
+            let first = taking.remove(at);
+            taking.insert(0, first);
+            None
+        }
+        None if taking.is_empty() => {
+            Some("None of your search engines can search with this image.".to_string())
+        }
+        None => {
+            let name = &wanted.name;
+            let why = if wanted.images().is_some() {
+                format!("{name} only searches images that are on the web.")
+            } else {
+                format!("{name} can't search by image.")
+            };
+            Some(format!("{why} Pick an engine for this search."))
+        }
+    };
+    let rows = taking
+        .into_iter()
+        .map(|engine| Suggestion::SearchImage {
+            engine,
+            words: words.clone(),
+        })
+        .collect();
+    WithImage { rows, cannot }
 }
 
 /// Something closed that the command bar offers to reopen.
@@ -328,6 +389,7 @@ mod tests {
                 Suggestion::PutInSplit { .. } => "tab for the split",
                 Suggestion::Visited { .. } => "visited",
                 Suggestion::Run(_) | Suggestion::Entry(_) => "command",
+                Suggestion::SearchImage { .. } => "image",
                 Suggestion::Setting(_) => "setting",
                 Suggestion::Reopen(Closed::Tab { .. }) => "closed tab",
                 Suggestion::Reopen(Closed::Window { .. }) => "closed window",
@@ -741,5 +803,45 @@ mod tests {
         // Elsewhere, the same tab is one to switch to.
         let rows = super::suggestions("mail", &sources(None), 8);
         assert_eq!(kinds(&rows), ["search", "tab", "visited"]);
+    }
+
+    #[test]
+    fn an_image_is_offered_to_the_engines_that_take_it() {
+        let mods = crate::mods::Mods::shipped();
+        let said = |input: &str, chosen: &str| {
+            let offered = with_image(input, &mods.search(chosen), false);
+            let rows: Vec<_> = offered
+                .rows
+                .iter()
+                .map(|row| match row {
+                    Suggestion::SearchImage { engine, words } => {
+                        (engine.name.clone(), words.clone())
+                    }
+                    other => panic!("{other:?}"),
+                })
+                .collect();
+            (rows, offered.cannot)
+        };
+        let on = |name: &str, words: &str| (name.to_string(), words.to_string());
+        assert_eq!(
+            said("red lamp", "g"),
+            (vec![on("Google", "red lamp"), on("Bing", "red lamp")], None)
+        );
+        assert_eq!(
+            said("!b red", "g"),
+            (vec![on("Bing", "red"), on("Google", "red")], None)
+        );
+        let (rows, cannot) = said("", "ddg");
+        assert_eq!(rows, [on("Google", ""), on("Bing", "")]);
+        assert_eq!(
+            cannot.as_deref(),
+            Some("DuckDuckGo can't search by image. Pick an engine for this search.")
+        );
+        // The engine a bang names is the one spoken of.
+        let (_, cannot) = said("!w", "g");
+        assert!(cannot.expect("a reason").starts_with("Wikipedia can't"));
+        let none = Search::new(Vec::new(), "ddg");
+        let offered = with_image("", &none, true);
+        assert!(offered.rows.is_empty() && offered.cannot.is_some());
     }
 }

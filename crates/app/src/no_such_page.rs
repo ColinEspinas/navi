@@ -108,7 +108,7 @@ mod tests {
         }
         assert_eq!(
             addresses(BuiltIn::Settings),
-            "about:settings, /appearance, /privacy, /agents, /shortcuts"
+            "about:settings, /search, /appearance, /privacy, /agents, /shortcuts"
         );
     }
 }
