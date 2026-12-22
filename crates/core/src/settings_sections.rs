@@ -221,14 +221,20 @@ pub const PLACES: &[Place] = &[
     Place {
         section: Section::Search,
         card: Some("Search"),
-        name: "Search engine",
-        words: &["google", "duckduckgo", "bing", "default"],
+        name: "Default search engine",
+        words: &["google", "duckduckgo", "bing"],
     },
     Place {
         section: Section::Search,
         card: Some("Search"),
-        name: "Search by image",
-        words: &["google lens", "reverse", "picture", "photo"],
+        name: "Default engine for images",
+        words: &[
+            "search by image",
+            "google lens",
+            "reverse",
+            "picture",
+            "photo",
+        ],
     },
     Place {
         section: Section::Search,
@@ -238,13 +244,13 @@ pub const PLACES: &[Place] = &[
     },
     Place {
         section: Section::Search,
-        card: Some("Your engines"),
+        card: Some("Engines"),
         name: "Add a search engine",
         words: &["custom", "site search", "kagi"],
     },
     Place {
         section: Section::Search,
-        card: Some("Search engines"),
+        card: Some("Engines"),
         name: "Bangs",
         words: &["keywords"],
     },
@@ -449,7 +455,7 @@ mod tests {
         assert_eq!(first("claude helpers"), (Section::Agents, Some("Helpers")));
         assert_eq!(first("api key"), (Section::Agents, Some("Chat")));
         assert_eq!(first("search"), (Section::Search, None));
-        assert_eq!(first("bangs"), (Section::Search, Some("Search engines")));
+        assert_eq!(first("bangs"), (Section::Search, Some("Engines")));
         assert_eq!(first("mcp"), (Section::Agents, Some("Browser control")));
         assert_eq!(first("agents"), (Section::Agents, None));
         assert_eq!(first("dns"), (Section::Privacy, Some("Connections")));

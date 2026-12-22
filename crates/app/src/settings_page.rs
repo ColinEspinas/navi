@@ -1525,8 +1525,7 @@ fn suggestions_hint(engine: &SearchEngine) -> String {
     let name = &engine.name;
     if engine.suggests() {
         format!(
-            "Sends what you type to {name}, or to a bang's site. Addresses and private tabs \
-             are never sent."
+            "Sends what you type to {name}, or to a bang's site. Never addresses or private tabs."
         )
     } else {
         format!("{name} doesn't offer suggestions.")

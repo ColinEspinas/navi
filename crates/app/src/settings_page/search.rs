@@ -1,26 +1,30 @@
 //! The search section of the settings: which engine is searched, for words
-//! and for images, the engines the user added, and every other one with its
+//! and for images, and every engine there is, the user's own first, with its
 //! bang and what it can do.
 
 use super::{Group, SELECT_WIDTH, SettingsPage, card, suggestions_hint};
 use crate::{setting_row::SettingRow, shell::Intent, site_icons};
 use browser_core::address::{self, EngineFrom, SearchEngine};
 use fndn::{
-    ActiveTheme as _, Button, ButtonSize, ButtonVariant, IconName, Select, Shape, Switch, Tag,
-    TagSize, tokens,
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, IconName, Menu, MenuItem, Select, Shape,
+    Switch, Tag, TagSize, tokens,
 };
 use gpui::{
-    AnyElement, App, Div, Image, IntoElement as _, ParentElement as _, Styled as _, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, FontWeight, Image, IntoElement as _, ParentElement as _, SharedString,
+    Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use std::{collections::HashMap, sync::Arc};
 
-/// How wide the names and the bangs are, one under the other.
-const NAME_WIDTH: f32 = 150.;
-const BANG_WIDTH: f32 = 72.;
-/// A row of an engine: that of its buttons, for those that have none too.
-const ENGINE_HEIGHT: f32 = 28.;
-/// The choice of no engine for images, when the one searched takes none.
+/// The row of an engine, the same with a menu and without.
+const ENGINE_HEIGHT: f32 = 44.;
+/// The least room of a bang, so that the menus are one under the other.
+const BANG_WIDTH: f32 = 64.;
+/// The mark of an engine: its icon, or a tile with its first letter.
+const MARK: f32 = 20.;
+const ICON: f32 = 16.;
+/// The choice of no engine for images: the default one, or, when that one
+/// takes none, none before the user is asked.
+const SAME: &str = "Same as default";
 const ASK: &str = "Ask each time";
 
 /// The icons known of the sites that can be searched, by their site.
@@ -28,17 +32,57 @@ pub type EngineIcons = HashMap<String, Arc<Image>>;
 
 /// What the choice of the engine for images says.
 fn images_hint(chosen: &SearchEngine, for_images: Option<&Arc<SearchEngine>>) -> String {
-    let name = &chosen.name;
-    match (for_images, chosen.images().is_some()) {
-        (Some(engine), _) => format!(
-            "Paste or drop an image in the command bar to search it on {}.",
-            engine.name
-        ),
-        (None, true) => {
-            format!("Paste or drop an image in the command bar to search it on {name}.")
-        }
-        (None, false) => format!("{name} can't search by image. Pick an engine for images."),
+    if for_images.is_none() && chosen.images().is_none() {
+        return format!(
+            "{} can't search by image. Pick an engine for images.",
+            chosen.name
+        );
     }
+    "Used when you paste or drop an image in the command bar.".into()
+}
+
+/// How bangs work, with one as the list writes them.
+fn bangs_hint(cx: &App) -> AnyElement {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(px(tokens::SPACE_1))
+        .child("Type a bang to search a site once, like")
+        .child(
+            div()
+                .font_family(cx.theme().mono_family())
+                .text_size(px(tokens::TEXT_XS))
+                .child("!w lighthouse"),
+        )
+        .into_any_element()
+}
+
+/// Where an engine goes in the list: the user's own first, those of mods
+/// last.
+fn rank(from: &EngineFrom) -> u8 {
+    match from {
+        EngineFrom::User => 0,
+        EngineFrom::Browser => 1,
+        EngineFrom::Mod(_) => 2,
+    }
+}
+
+/// What an engine can do beside searching, and the mod that gives it, in a
+/// few quiet words.
+fn about(engine: &SearchEngine, from: &EngineFrom) -> Option<String> {
+    let does = match (engine.suggests(), engine.images().is_some()) {
+        (true, true) => Some("Suggestions, images".to_string()),
+        (true, false) => Some("Suggestions".to_string()),
+        (false, true) => Some("Images".to_string()),
+        (false, false) => None,
+    };
+    let given = match from {
+        EngineFrom::Mod(name) => Some(format!("From {name}")),
+        EngineFrom::Browser | EngineFrom::User => None,
+    };
+    let words: Vec<_> = does.into_iter().chain(given).collect();
+    (!words.is_empty()).then(|| words.join(" · "))
 }
 
 impl SettingsPage {
@@ -49,31 +93,29 @@ impl SettingsPage {
     }
 
     pub(super) fn searching(&self, cx: &App) -> Vec<AnyElement> {
-        let (own, others): (Vec<_>, Vec<_>) = self
-            .search
-            .listed()
-            .partition(|(_, from)| **from == EngineFrom::User);
-        let own_rows: Vec<_> = own
-            .iter()
-            .map(|(engine, from)| self.engine_row(engine, from, true, cx))
-            .collect();
-        let last = others.len().saturating_sub(1);
-        let other_rows: Vec<_> = others
+        let mut listed: Vec<_> = self.search.listed().collect();
+        // Stable: each kind keeps its own order.
+        listed.sort_by_key(|(_, from)| rank(from));
+        let last = listed.len().saturating_sub(1);
+        let rows: Vec<_> = listed
             .iter()
             .enumerate()
             .map(|(place, (engine, from))| self.engine_row(engine, from, place < last, cx))
             .collect();
+        let on_intent = self.on_intent.clone();
+        let add = Button::new("add-engine")
+            .icon(IconName::Plus)
+            .label("Add engine")
+            .size(ButtonSize::Sm)
+            .shape(Shape::Rounded)
+            .on_click(move |_, window, cx| on_intent(Intent::EditEngine(None), window, cx));
         vec![
             card(Group::new().title("Search"), self.search_choices()),
             Group::new()
-                .title("Your engines")
-                .children(own_rows)
-                .child(self.add_row(cx))
-                .into_any_element(),
-            Group::new()
-                .title("Search engines")
-                .description("Type a bang anywhere to search that site once: !w lighthouse")
-                .children(other_rows)
+                .title("Engines")
+                .description(bangs_hint(cx))
+                .action(add)
+                .children(rows)
                 .into_any_element(),
         ]
     }
@@ -118,8 +160,8 @@ impl SettingsPage {
             .collect();
         let for_images = self.search.chosen_for_images();
         let unsettled = match chosen.images() {
-            Some(_) => format!("Same ({})", chosen.name),
-            None => ASK.to_string(),
+            Some(_) => SAME,
+            None => ASK,
         };
         let images = taking
             .iter()
@@ -145,10 +187,18 @@ impl SettingsPage {
                 }
             });
         vec![
-            SettingRow::new("Search engine", "Where the command bar searches.", engines),
-            SettingRow::new("Search by image", images_hint(&chosen, for_images), images),
             SettingRow::new(
-                "Search suggestions",
+                "Default engine",
+                "Used when you search without a bang.",
+                engines,
+            ),
+            SettingRow::new(
+                "Default for images",
+                images_hint(&chosen, for_images),
+                images,
+            ),
+            SettingRow::new(
+                "Suggestions",
                 suggestions_hint(&chosen),
                 Switch::new("search-suggestions", self.settings.search_suggestions)
                     .on_change(move |on, window, cx| suggest(usize::from(on), window, cx)),
@@ -156,8 +206,8 @@ impl SettingsPage {
         ]
     }
 
-    /// An engine: its icon, its name, its bang and what it can do, then who
-    /// gives it, or the buttons of one of the user's.
+    /// An engine: its mark, its name, whether it is the default, what it can
+    /// do, and its bang at the end. One of the user's has a menu too.
     fn engine_row(
         &self,
         engine: &SearchEngine,
@@ -170,121 +220,111 @@ impl SettingsPage {
             .engine_icons
             .get(address::site_of(engine.template()))
             .cloned();
-        let tag = |label: &'static str| Tag::new(label).size(TagSize::Sm);
-        let button = |what: &'static str, label: &'static str| {
-            Button::new(gpui::SharedString::from(format!("{what}-{}", engine.bang)))
-                .label(label)
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Sm)
-                .shape(Shape::Rounded)
+        let default = if *engine == **self.search.chosen() {
+            Some("Default")
+        } else if self
+            .search
+            .chosen_for_images()
+            .is_some_and(|for_images| **for_images == *engine)
+        {
+            Some("Default for images")
+        } else {
+            None
         };
-        let end = match from {
-            EngineFrom::Browser => None,
-            EngineFrom::Mod(name) => Some(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(tokens::TEXT_XS))
-                    .text_color(colors.ink_3)
-                    .child(format!("From the mod {name}"))
-                    .into_any_element(),
-            ),
-            EngineFrom::User => {
-                let (edit, remove) = (self.on_intent.clone(), self.on_intent.clone());
-                let (edited, removed) = (engine.bang.clone(), engine.bang.clone());
-                Some(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .gap(px(tokens::SPACE_1))
-                        .child(
-                            button("edit-engine", "Edit").on_click(move |_, window, cx| {
-                                edit(Intent::EditEngine(Some(edited.clone())), window, cx)
-                            }),
-                        )
-                        .child(
-                            button("remove-engine", "Remove").on_click(move |_, window, cx| {
-                                remove(Intent::RemoveEngine(removed.clone()), window, cx)
-                            }),
-                        )
-                        .into_any_element(),
-                )
-            }
-        };
-        let row = div()
+        div()
             .flex()
             .items_center()
-            .min_h(px(ENGINE_HEIGHT))
-            .gap(px(tokens::SPACE_3))
-            .child(site_icons::mark(icon, 16., cx))
+            .h(px(ENGINE_HEIGHT))
+            .px(px(tokens::SPACE_3))
+            .gap(px(10.))
+            .when(divided, |row| {
+                row.border_b_1().border_color(colors.line_soft)
+            })
+            .child(mark(icon, &engine.name, cx))
+            .child(div().min_w_0().truncate().child(engine.name.clone()))
+            .children(default.map(|words| Tag::new(words).size(TagSize::Sm)))
             .child(
                 div()
-                    .flex_none()
-                    .w(px(NAME_WIDTH))
+                    .flex_1()
+                    .min_w_0()
                     .truncate()
-                    .child(engine.name.clone()),
+                    .text_size(px(tokens::TEXT_SM))
+                    .text_color(colors.ink_3)
+                    .children(about(engine, from)),
             )
+            .when(*from == EngineFrom::User, |row| {
+                row.child(self.engine_menu(engine))
+            })
             .child(
                 div()
+                    .flex()
                     .flex_none()
-                    .w(px(BANG_WIDTH))
-                    .truncate()
+                    .justify_end()
+                    .min_w(px(BANG_WIDTH))
                     .font_family(cx.theme().mono_family())
                     .text_size(px(tokens::TEXT_XS))
                     .text_color(colors.ink_2)
                     .child(format!("!{}", engine.bang)),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(6.))
-                    .when(engine.suggests(), |tags| tags.child(tag("Suggestions")))
-                    .when(engine.images().is_some(), |tags| tags.child(tag("Images"))),
-            )
-            .children(end);
-        line(row, divided, cx)
+            .into_any_element()
     }
 
-    /// The end of the user's engines: how to add one.
-    fn add_row(&self, cx: &App) -> AnyElement {
-        let on_intent = self.on_intent.clone();
-        let row = div()
-            .flex()
-            .items_center()
-            .gap(px(tokens::SPACE_3))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(tokens::TEXT_SM))
-                    .text_color(cx.theme().colors().ink_2)
-                    .child("Add any site with a search page."),
-            )
-            .child(
-                Button::new("add-engine")
-                    .icon(IconName::Plus)
-                    .label("Add engine")
-                    .size(ButtonSize::Sm)
-                    .shape(Shape::Rounded)
-                    .on_click(move |_, window, cx| on_intent(Intent::EditEngine(None), window, cx)),
-            );
-        line(row, false, cx)
+    /// The menu of one of the user's engines, on a quiet button.
+    fn engine_menu(&self, engine: &SearchEngine) -> Menu {
+        let name = |part: &str| SharedString::from(format!("{part}-{}", engine.bang));
+        Menu::new(
+            name("engine-menu"),
+            Button::new(name("engine-more"))
+                .icon(IconName::DotsThree)
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Sm)
+                .shape(Shape::Rounded)
+                .muted(),
+        )
+        .item(MenuItem::new("Edit").icon(Some(IconName::PencilSimple)))
+        .item(
+            MenuItem::new("Remove")
+                .icon(Some(IconName::Trash))
+                .danger(true),
+        )
+        .on_choose({
+            let (on_intent, bang) = (self.on_intent.clone(), engine.bang.clone());
+            move |action, window, cx| {
+                let intent = match action {
+                    0 => Intent::EditEngine(Some(bang.clone())),
+                    _ => Intent::RemoveEngine(bang.clone()),
+                };
+                on_intent(intent, window, cx);
+            }
+        })
     }
 }
 
-/// A row of an engine in its card, as dense as a table's.
-fn line(row: Div, divided: bool, cx: &App) -> AnyElement {
-    div()
-        .px(px(tokens::SPACE_3))
-        .py(px(tokens::SPACE_2))
-        .when(divided, |line| {
-            line.border_b_1()
-                .border_color(cx.theme().colors().line_soft)
-        })
-        .child(row)
-        .into_any_element()
+/// The icon of an engine, or, until its site was visited, a tile with the
+/// first letter of its name: a list of globes would tell none from another.
+fn mark(icon: Option<Arc<Image>>, name: &str, cx: &App) -> AnyElement {
+    let colors = cx.theme().colors();
+    let place = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(MARK));
+    match icon {
+        Some(icon) => place.child(site_icons::mark(Some(icon), ICON, cx)),
+        None => place
+            .rounded(px(5.))
+            .bg(colors.hover_2)
+            .text_size(px(11.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(colors.ink_2)
+            .children(
+                name.chars()
+                    .next()
+                    .map(|first| first.to_uppercase().to_string()),
+            ),
+    }
+    .into_any_element()
 }
 
 #[cfg(test)]
@@ -298,7 +338,31 @@ mod tests {
         let engine = |bang: &str| search.with_bang(bang).expect("an engine").clone();
         let (duck, google) = (engine("ddg"), engine("g"));
         assert!(images_hint(&duck, None).starts_with("DuckDuckGo can't search by image."));
-        assert!(images_hint(&duck, Some(&google)).ends_with("on Google."));
-        assert!(images_hint(&google, None).ends_with("on Google."));
+        let used = "Used when you paste or drop an image in the command bar.";
+        assert_eq!(images_hint(&duck, Some(&google)), used);
+        assert_eq!(images_hint(&google, None), used);
+    }
+
+    #[test]
+    fn an_engine_says_what_it_can_do_and_the_mod_it_is_from() {
+        let search = Mods::shipped().search("ddg");
+        let engine = |bang: &str| search.with_bang(bang).expect("an engine").clone();
+        let ours = EngineFrom::Browser;
+        assert_eq!(
+            about(&engine("g"), &ours).as_deref(),
+            Some("Suggestions, images")
+        );
+        assert_eq!(about(&engine("w"), &ours).as_deref(), Some("Suggestions"));
+        assert_eq!(about(&engine("gh"), &ours), None);
+        let kit = EngineFrom::Mod("Design kit".into());
+        assert_eq!(
+            about(&engine("w"), &kit).as_deref(),
+            Some("Suggestions · From Design kit")
+        );
+        assert_eq!(
+            about(&engine("gh"), &kit).as_deref(),
+            Some("From Design kit")
+        );
+        assert!(rank(&EngineFrom::User) < rank(&ours) && rank(&ours) < rank(&kit));
     }
 }
