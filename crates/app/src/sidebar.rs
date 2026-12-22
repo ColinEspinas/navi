@@ -45,6 +45,7 @@ use crate::{
     media_row::{self, MediaRow},
     mod_view::ModViews,
     navigation::{self, NavButtons, shortcut},
+    row_end::{self, RowButton},
     shell::{Intent, IntentHandler},
     sidebar_folders::{self, Item, Onto, Outline},
     sidebar_live::{self, LiveFace},
@@ -59,8 +60,7 @@ use crate::{
 };
 use browser_core::{Command, Keymap, TabId, settings::Side};
 use fndn::{
-    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Elevated as _, GlideList, Icon, IconName,
-    Kbd, Shape, TextField, Tooltip, elevation,
+    ActiveTheme as _, Elevated as _, GlideList, Icon, IconName, Kbd, TextField, Tooltip, elevation,
     motion::{self, Present, Timing, faded, mix},
     tokens,
 };
@@ -97,13 +97,8 @@ pub(crate) const ROW_RADIUS: f32 = tokens::RADIUS_CHIP;
 pub(crate) const ROW_INSET: f32 = 8.;
 const GLYPH_BOX: f32 = 20.;
 pub(crate) const GLYPH: f32 = 16.;
-/// The close button of a tab's row: the smallest of fndn's buttons.
-const CLOSE: f32 = 24.;
 /// The room between the icon, the title and the buttons of a row.
 pub(crate) const ITEM_GAP: f32 = 6.;
-/// The pin of a pinned tab's row, which stands where a close button would:
-/// as large as that button's glyph.
-const PIN: f32 = 14.;
 /// From the start of one row of the list to the start of the next.
 const PITCH: f32 = ROW_HEIGHT + ROW_GAP;
 /// What puts the fold button in the middle of the rail.
@@ -1811,18 +1806,11 @@ fn groups(pinned: usize, others: usize) -> Vec<Group> {
 /// The pin of a pinned tab's row, in the room a close button takes: the
 /// titles of all the rows end on one line.
 fn pin(opacity: f32, cx: &App) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(CLOSE))
-        .opacity(opacity)
-        .child(
-            Icon::new(IconName::PushPin)
-                .size(px(PIN))
-                .color(cx.theme().colors().ink_3),
-        )
+    row_end::boxed().opacity(opacity).child(
+        Icon::new(IconName::PushPin)
+            .size(px(row_end::GLYPH))
+            .color(cx.theme().colors().ink_3),
+    )
 }
 
 /// A row of the sidebar: a glyph that stays where it is, and a text that
@@ -2111,23 +2099,13 @@ fn tab_row(
     let close_asks = on_intent.clone();
     let close = move || {
         let on_intent = close_asks.clone();
-        Button::new(close_key.clone())
-            // The row has the keys: Delete closes its tab.
-            .tab_stop(false)
-            .icon(IconName::X)
-            .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::Xs)
-            .shape(Shape::Rounded)
-            .muted()
-            // A pinned tab's is no close button: it says what it does.
-            .when(pinned, |button| {
-                button.tooltip("Back to pinned page", None::<SharedString>)
-            })
-            .on_click(move |_, window, cx| {
-                // The row under the button would take the click as its own.
-                cx.stop_propagation();
-                on_intent(Intent::Close(id), window, cx);
-            })
+        // The row has the keys: Delete closes its tab.
+        RowButton::new(close_key.clone(), IconName::X, move |window, cx| {
+            on_intent(Intent::Close(id), window, cx);
+        })
+        .reach(1.)
+        // A pinned tab's is no close button: it says what it does.
+        .when(pinned, |button| button.tooltip("Back to pinned page"))
     };
     // While the page sounds, or the tab is muted, a button says so and
     // mutes it or lets it be heard.
@@ -2149,7 +2127,7 @@ fn tab_row(
     let buttons = if fold.copy > 0. {
         let count = u8::from(closes) + u8::from(sound.is_some());
         if count > 0 {
-            ROW_INSET + f32::from(count) * CLOSE
+            row_end::INSET + f32::from(count) * row_end::SIZE
         } else {
             0.
         }
@@ -2161,7 +2139,7 @@ fn tab_row(
         move |window, cx| carried(&tab, mates.as_deref().map(Vec::as_slice), fold, window, cx)
     });
 
-    row(tab.key("tab"), leading, tab.title.clone(), fold)
+    row_end::ending(row(tab.key("tab"), leading, tab.title.clone(), fold))
         .font_weight(FontWeight::MEDIUM)
         .bg(sidebar_folders::onto_fill(
             TabFace::picked_fill(
@@ -2194,7 +2172,14 @@ fn tab_row(
         .children(tab.tidied_mark(fold.copy, cx))
         .children(sidebar_folders::onto_says(onto, onto_shown, fold, cx))
         .children(sidebar_folders::onto_edge(onto_shown, cx))
-        .children(sound.map(|sound| div().flex_none().opacity(fold.copy).child(sound)))
+        .children(sound.map(|sound| {
+            // The last of the row while the close button is folded away.
+            let last = if pinned { 0. } else { 1. - hovered.max(active) };
+            div()
+                .flex_none()
+                .opacity(fold.copy)
+                .child(sound.reach(last))
+        }))
         // A pinned tab's row has a pin where a close button would be, or
         // what its page says is unread. One that has something to put back
         // has the button too, in the pin's place, on the active row and
@@ -2217,8 +2202,8 @@ fn tab_row(
                         place.child(
                             div()
                                 .absolute()
-                                .top_0()
-                                .left_0()
+                                .top(px(-row_end::INSET))
+                                .right_0()
                                 .opacity(button * fold.copy)
                                 .child(close()),
                         )
@@ -2234,7 +2219,8 @@ fn tab_row(
                     .opacity(shown * fold.copy)
                     .when(close_folds, |place| {
                         place
-                            .w(px(CLOSE * shown))
+                            .w(px((row_end::SIZE + row_end::INSET) * shown))
+                            .mr(px(-row_end::INSET * shown))
                             // It stands against the speaker, the row's gap
                             // taken back: two buttons of one kind, side by side.
                             .ml(px(-ITEM_GAP))

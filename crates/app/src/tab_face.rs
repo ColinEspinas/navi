@@ -15,6 +15,7 @@
 //! count its page told last, faded as its icon is: no page is loaded to
 //! know more.
 
+use crate::row_end::{self, RowButton};
 use crate::shell::{Intent, IntentHandler};
 use crate::site_icons::{self, SiteIcons};
 use browser_core::{
@@ -42,9 +43,6 @@ const ASLEEP: f32 = 0.5;
 const TIDIED_MARK: f32 = 12.;
 /// The dot of something unread.
 const UNREAD_DOT: f32 = 6.;
-/// The box at the end of a row the unread count is in: as wide as a close
-/// button, so the titles end on one line.
-pub const UNREAD_END: f32 = 24.;
 
 #[derive(Clone)]
 pub struct TabFace {
@@ -273,7 +271,7 @@ impl TabFace {
     /// The button that mutes the tab or lets it be heard, while its page
     /// sounds or it is muted: a speaker, struck through when muted. Its
     /// glyph changes at once, as the sound does.
-    pub fn sound_button(&self, on_intent: IntentHandler) -> Option<Button> {
+    pub fn sound_button(&self, on_intent: IntentHandler) -> Option<RowButton> {
         let sound = self.sound?;
         let id = self.id;
         let (icon, label) = match sound {
@@ -281,20 +279,10 @@ impl TabFace {
             Sound::Muted => (IconName::SpeakerSlash, "Unmute tab"),
         };
         Some(
-            Button::new(self.key("tab-sound"))
-                // The row has the keys, not its buttons.
-                .tab_stop(false)
-                .icon(icon)
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Xs)
-                .shape(Shape::Rounded)
-                .muted()
-                .tooltip(label, None::<SharedString>)
-                .on_click(move |_, window, cx| {
-                    // The row under the button would take the click as its own.
-                    cx.stop_propagation();
-                    on_intent(Intent::ToggleMuted(id), window, cx);
-                }),
+            RowButton::new(self.key("tab-sound"), icon, move |window, cx| {
+                on_intent(Intent::ToggleMuted(id), window, cx);
+            })
+            .tooltip(label),
         )
     }
 
@@ -395,7 +383,7 @@ pub fn unread_dot(cx: &App) -> Div {
         .bg(cx.theme().colors().accent)
 }
 
-/// What is unread at the end of a row, in a box as wide as a close button:
+/// What is unread at the end of a row, in the box of its end (`row_end`):
 /// the count, fndn's as its sidebar's rows have one, or the dot of
 /// something new with no number.
 pub fn unread_end(mark: UnreadMark, cx: &App) -> Div {
@@ -403,13 +391,9 @@ pub fn unread_end(mark: UnreadMark, cx: &App) -> Div {
         Some(count) => Count::new(count).size(CountSize::Sm).into_any_element(),
         None => unread_dot(cx).into_any_element(),
     };
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .min_w(px(UNREAD_END))
-        .h(px(UNREAD_END))
+    row_end::boxed()
+        .w_auto()
+        .min_w(px(row_end::SIZE))
         .opacity(resting(mark.asleep))
         .child(shown)
 }

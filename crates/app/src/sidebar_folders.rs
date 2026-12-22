@@ -29,7 +29,7 @@
 //! onto another of them makes a group of the two, or joins its group.
 
 use crate::{
-    context_menu,
+    context_menu, row_end,
     shell::{Intent, IntentHandler},
     sidebar::{Fold, GLYPH, ROW_RADIUS, row},
     tab_drag::Row,
@@ -471,7 +471,7 @@ pub fn ghost_row(pinned: bool, level: f32, fold: Fold, cx: &App) -> AnyElement {
     let colors = cx.theme().colors();
     let name: SharedString = if pinned { NEW_FOLDER } else { NEW_GROUP }.into();
     let glyph = folder_glyph(1., None, None, cx);
-    let row = row("folder-ghost", glyph, SharedString::default(), fold)
+    let row = row_end::ending(row("folder-ghost", glyph, SharedString::default(), fold))
         .opacity(GHOST)
         .child(
             div()
@@ -724,7 +724,7 @@ pub fn folder_row(
         .children(unread)
         // Renamed with its card open, it keeps its caret.
         .when(renaming.is_none() || folder.editing, |row| {
-            row.child(caret_end(turn, fold, cx))
+            row_end::ending(row).child(caret_end(turn, fold, cx))
         });
     let row = match renaming {
         // The name is then changed where it stands, the field in its
@@ -788,12 +788,12 @@ pub fn folder_row(
 }
 
 /// The room round a folder's glyph that its button fills under the pointer:
-/// that of an xs control, as the caret's at the row's end.
-const GLYPH_BUTTON: f32 = crate::tab_face::UNREAD_END;
+/// that of the box at the row's end, as far from its top and bottom.
+const GLYPH_BUTTON: f32 = row_end::SIZE;
 
 /// A folder's glyph as a button of its own, which opens its card, `hovered`
 /// of the way under the pointer. It stands round the glyph, which does not
-/// move, with the corners of a row: hover-2 under the pointer, a step past
+/// move, with the corners of a row's buttons: hover-2 under the pointer, a step past
 /// the row's own hover, and the strong line pressed, as a secondary
 /// button's hover. While the card is open, `editing`, it keeps the hover-2
 /// of an open ghost button, and a click on it closes the card: a press on
@@ -819,7 +819,7 @@ fn glyph_button(
         .justify_center()
         .size(px(GLYPH_BUTTON))
         .m(px(-out))
-        .rounded(px(ROW_RADIUS))
+        .rounded(px(row_end::RADIUS))
         .cursor_pointer()
         .bg(match editing {
             true => colors.hover_2,
@@ -861,26 +861,17 @@ pub fn heading(name: SharedString, fold: Fold, cx: &App) -> AnyElement {
 /// is in, `turn` of the way from pointing right, closed, to pointing down,
 /// open. It fades as the sidebar folds, the rail having no room for it.
 pub fn caret_end(turn: f32, fold: Fold, cx: &App) -> AnyElement {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(crate::tab_face::UNREAD_END))
+    row_end::boxed()
         .opacity(fold.copy())
         .child(
             svg()
                 .path(IconName::CaretRight.path())
-                .size(px(CARET))
+                .size(px(row_end::GLYPH))
                 .text_color(cx.theme().colors().ink_3)
                 .with_transformation(Transformation::rotate(percentage(turn * 0.25))),
         )
         .into_any_element()
 }
-
-/// The caret at a folder's row's end: as the icons of the xs buttons at
-/// the ends of rows, a pin's or a close button's, are.
-const CARET: f32 = 14.;
 
 /// A folder's glyph, `open` from 0, closed, to 1, open: the icon the user
 /// gave it, or fndn's folder, the closed one fading into the open one; in

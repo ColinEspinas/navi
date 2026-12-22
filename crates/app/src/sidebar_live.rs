@@ -11,7 +11,7 @@
 //! pointer; one being fetched, a spinner.
 
 use crate::{
-    context_menu,
+    context_menu, row_end,
     shell::{Intent, IntentHandler},
     sidebar::{Fold, GLYPH, ROW_GAP, ROW_HEIGHT, ROW_RADIUS, row},
     sidebar_folders::{caret_end, folder_glyph, heading, indent},
@@ -32,9 +32,6 @@ use std::{
     sync::Arc,
 };
 
-/// The box at the end of a row the dot, the warning or the spinner is in:
-/// as wide as a tab's close button, so the titles end on one line.
-const END: f32 = crate::tab_face::UNREAD_END;
 /// A site's icon on an item's row, faded as a tab's is while it sleeps.
 const ASLEEP: f32 = 0.5;
 /// The most room the live folders take: past it, their list scrolls, and
@@ -185,16 +182,10 @@ pub fn list(
 fn folder_end(folder: &LiveFace, cx: &App) -> Option<AnyElement> {
     let colors = cx.theme().colors();
     let end = || {
-        div()
-            .id(ElementId::NamedInteger(
-                "live-folder-end".into(),
-                folder.id.as_u64(),
-            ))
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(END))
+        row_end::boxed().id(ElementId::NamedInteger(
+            "live-folder-end".into(),
+            folder.id.as_u64(),
+        ))
     };
     if folder.refreshing {
         return Some(
@@ -215,7 +206,7 @@ fn folder_end(folder: &LiveFace, cx: &App) -> Option<AnyElement> {
             end()
                 .child(
                     Icon::new(IconName::WarningCircle)
-                        .size(px(14.))
+                        .size(px(row_end::GLYPH))
                         .color(colors.orange),
                 )
                 .when(!folder.under_menu, |end| {
@@ -266,32 +257,37 @@ fn folder_row(
         unread => format!("{} · {unread} unread", folder.name),
     };
     let under_menu = folder.under_menu;
-    row(key("live-folder"), glyph, SharedString::default(), fold)
-        .child(heading(folder.name.clone(), fold, cx))
-        .active(|row| row.bg(colors.hover_2))
-        .when(folder.keyed, |row| {
-            row.child(crate::sidebar_keys::ring(ROW_RADIUS, cx))
+    row_end::ending(row(
+        key("live-folder"),
+        glyph,
+        SharedString::default(),
+        fold,
+    ))
+    .child(heading(folder.name.clone(), fold, cx))
+    .active(|row| row.bg(colors.hover_2))
+    .when(folder.keyed, |row| {
+        row.child(crate::sidebar_keys::ring(ROW_RADIUS, cx))
+    })
+    .children(end.map(|end| div().flex_none().opacity(fold.copy()).child(end)))
+    .child(caret_end(turn, fold, cx))
+    .when(!leaving, |row| {
+        let toggle = {
+            let on_intent = on_intent.clone();
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                on_intent(Intent::Live(LiveAsk::Toggle(id)), window, cx)
+            }
+        };
+        row.when(!under_menu, |row| {
+            row.tooltip(move |_, cx| Tooltip::build(told.clone(), None, cx))
         })
-        .children(end.map(|end| div().flex_none().opacity(fold.copy()).child(end)))
-        .child(caret_end(turn, fold, cx))
-        .when(!leaving, |row| {
-            let toggle = {
-                let on_intent = on_intent.clone();
-                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                    on_intent(Intent::Live(LiveAsk::Toggle(id)), window, cx)
-                }
-            };
-            row.when(!under_menu, |row| {
-                row.tooltip(move |_, cx| Tooltip::build(told.clone(), None, cx))
-            })
-            .on_click(toggle)
-            .map(|row| {
-                context_menu::asking(row, under_menu, move |at, window, cx| {
-                    on_intent(Intent::Live(LiveAsk::Menu(id, at)), window, cx)
-                })
+        .on_click(toggle)
+        .map(|row| {
+            context_menu::asking(row, under_menu, move |at, window, cx| {
+                on_intent(Intent::Live(LiveAsk::Menu(id, at)), window, cx)
             })
         })
-        .into_any_element()
+    })
+    .into_any_element()
 }
 
 fn item_row(
@@ -311,6 +307,7 @@ fn item_row(
     let title = item.title.clone();
     let unread = item.unread;
     let row = row(key("live-item"), icon, item.title.clone(), fold)
+        .when(unread, row_end::ending)
         .font_weight(FontWeight::MEDIUM)
         // Read, the row is as quiet as a tab asleep; unread, it reads as
         // one that has something new.
@@ -320,16 +317,7 @@ fn item_row(
             row.child(crate::sidebar_keys::ring(ROW_RADIUS, cx))
         })
         .when(fold.copy() > 0. && unread, |row| {
-            row.child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(px(END))
-                    .opacity(fold.copy())
-                    .child(dot(cx)),
-            )
+            row.child(row_end::boxed().opacity(fold.copy()).child(dot(cx)))
         })
         .when(!leaving, |row| {
             let open = |go: bool| {
