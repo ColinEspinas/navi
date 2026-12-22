@@ -264,15 +264,15 @@ pub fn described(login: &Offered) -> SharedString {
 }
 
 /// What a passkey's row says after the name. Chromium says where it is kept
-/// after a word for "passkey" and a dot of its own.
+/// after a word for "passkey" and a dot of its own, and with no dot when it
+/// cannot name the place ("Use device sign-in").
 fn passkey_place(passkey: &Passkey) -> SharedString {
-    let label = passkey.kept_in.as_str();
-    let place = label.rsplit_once('•').map_or(label, |(_, place)| place);
-    match place.trim() {
-        "" => "Passkey".into(),
+    let place = passkey.kept_in.rsplit_once('•');
+    match place.map(|(_, place)| place.trim()) {
+        None | Some("") => "Passkey".into(),
         // Chromium's own store, which it calls the user's Chrome profile.
-        place if place.contains("Chrome") => "Passkey · This device".into(),
-        place => format!("Passkey · {place}").into(),
+        Some(place) if place.contains("Chrome") => "Passkey · This device".into(),
+        Some(place) => format!("Passkey · {place}").into(),
     }
 }
 
@@ -424,10 +424,13 @@ mod tests {
             said("Ada", "Passkey · This device")
         );
         assert_eq!(
-            face("", "", "1Password"),
+            face("", "", "Passkey • 1Password"),
             said("No username", "Passkey · 1Password")
         );
-        assert_eq!(face("ada", "", ""), said("ada", "Passkey"));
+        assert_eq!(
+            face("ada", "", "Use device sign-in"),
+            said("ada", "Passkey")
+        );
     }
 
     #[test]

@@ -822,7 +822,8 @@ pub struct Passkey {
     /// The person's name. Often empty: macOS does not keep it.
     pub display_name: String,
     /// Where it is kept, in Chromium's words and language: "Passkey •
-    /// Apple Passwords", "Passkey • Windows Hello".
+    /// Apple Passwords", "Passkey • Windows Hello". With no dot when it cannot
+    /// name the place: "Use device sign-in".
     pub kept_in: String,
 }
 
