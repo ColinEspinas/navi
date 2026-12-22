@@ -291,6 +291,35 @@ simulated from there), VoiceOver itself. The patch is on our fork of CEF
 (`github.com/ColinEspinas/cef`, branch `navi-8127`: upstream's 8127 and our
 commit); nothing is sent to CEF's own repository until the user says so.
 
+## The patch for printing
+
+Written on 2026-12-22 and in the fork's `navi-8127`; on macOS from the release
+`navi-158.0.7-5`. What it changes most is on Windows, whose archive is still to
+be built with it: until `cef.lock.json` names one, the dialog holds up the
+browser there.
+
+Printing opens the system's own dialog, and not Chrome's preview: the engine
+starts Chromium with `--disable-print-preview`, which needs no patch. On Windows, Chromium opened it on the
+browser's main thread, where it runs a message loop of its own until it is
+closed. Here that thread was inside `do_message_loop_work`, called by the
+engine's `pump`: nothing the pages told was heard and nothing asked of them
+was done, in any window, from the moment the default printer was looked up
+(slow for one on the network) until the dialog closed. The keys that go
+through a page, such as the one that opens the palette, were among them.
+
+Chromium can ask for the dialog in a process of its own, the print backend
+service (`EnableOopPrintDrivers`): it does by default on macOS and Linux, and
+in its own tests on Windows. `win_system_print_dialog_oop` makes it the
+default on Windows too. It is a patch and not a switch the engine gives,
+because the switch alone is worse than the freeze: on Windows a page that
+prints while another has the dialog then ends the browser, on a `CHECK`. The
+patch has that page's print cancelled. It also ignores a print asked for
+again while the first waits for its dialog, on every system: it made the
+first fail, and opened the dialog again after it.
+
+The dialog still belongs to its window, which takes no key or click until it
+is closed, as the system has it.
+
 **Order of work.** The bridge and CEF's part are tried in `cefclient`,
 CEF's own test application, with a native parent and Chrome style on
 macOS, before Navi changes. The design is put to the maintainer on issue

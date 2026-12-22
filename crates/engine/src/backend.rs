@@ -2676,6 +2676,7 @@ wrap_app! {
                 // it to a prompt of Chromium's own interface instead, which
                 // the application neither draws nor hears of.
                 command_line.append_switch(Some(&CefString::from(ASK_SIGN_IN_HERE)));
+                command_line.append_switch(Some(&CefString::from(chrome_ui::NO_PRINT_PREVIEW)));
                 if !SYSTEM_SECRETS.load(std::sync::atomic::Ordering::Relaxed) {
                     keep_off_system_secrets(command_line);
                 }
