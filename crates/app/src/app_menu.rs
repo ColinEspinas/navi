@@ -11,7 +11,7 @@
 //!
 //! Other systems show no such bar, and nothing is installed there.
 
-use browser_core::{Chord, Command, Keymap};
+use browser_core::{Chord, Command, Keyboard, Keymap};
 use fndn::text_actions;
 use gpui::{
     Action, App, KeyBinding, KeyBindingContextPredicate, Menu, MenuItem, OsAction, SystemMenuType,
@@ -31,6 +31,7 @@ actions!(
         Zoom,
         NewWindow,
         NewPrivateWindow,
+        CloseWindow,
         MoveTabToNewWindow,
     ]
 );
@@ -43,35 +44,92 @@ const NAME: &str = "Navi";
 /// the command from the browser's keymap, as everywhere, and once.
 const SHOWN_ONLY: &str = "MenuBarItem";
 
+/// The keys of the menu bar a page never receives, as in the other browsers
+/// of a Mac: a page that made something of every key would keep its user from
+/// quitting. The bar's other keys are a page's first, and come to the bar
+/// when the page made nothing of them.
+const QUIT_KEY: &str = "cmd-q";
+const CLOSE_WINDOW_KEY: &str = "shift-cmd-w";
+
 /// Installs the menu bar and the keys of its items, where the system has one.
 pub fn install(cx: &mut App) {
     if !cfg!(target_os = "macos") {
         return;
     }
     cx.bind_keys([
-        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new(QUIT_KEY, Quit, None),
+        KeyBinding::new(CLOSE_WINDOW_KEY, CloseWindow, None),
         KeyBinding::new("cmd-h", Hide, None),
         KeyBinding::new("alt-cmd-h", HideOthers, None),
         KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("cmd-z", Undo, None),
         KeyBinding::new("shift-cmd-z", Redo, None),
     ]);
-    cx.on_action(|_: &Hide, cx| cx.hide());
-    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
-    cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
-    cx.on_action(|_: &Minimize, cx| in_window(cx, |window, _| window.minimize_window()));
-    cx.on_action(|_: &Zoom, cx| in_window(cx, |window, _| window.zoom_window()));
+    on_item(cx, |_: &Hide, cx| cx.hide());
+    on_item(cx, |_: &HideOthers, cx| cx.hide_other_apps());
+    on_item(cx, |_: &ShowAll, cx| cx.unhide_other_apps());
+    on_item(cx, |_: &Minimize, cx| {
+        in_window(cx, |window, _| window.minimize_window())
+    });
+    on_item(cx, |_: &Zoom, cx| {
+        in_window(cx, |window, _| window.zoom_window())
+    });
     // Each window closes as when its own button is pressed, and the
     // application ends once the last has.
-    cx.on_action(|_: &Quit, cx| crate::browser::quit_from_menu(cx));
-    cx.on_action(|_: &NewWindow, cx| crate::browser::run_from_menu(Command::NewWindow, cx));
-    cx.on_action(|_: &NewPrivateWindow, cx| {
+    on_item(cx, |_: &Quit, cx| crate::browser::quit_from_menu(cx));
+    on_item(cx, |_: &CloseWindow, cx| {
+        crate::browser::close_window_from_menu(cx)
+    });
+    on_item(cx, |_: &NewWindow, cx| {
+        crate::browser::run_from_menu(Command::NewWindow, cx)
+    });
+    on_item(cx, |_: &NewPrivateWindow, cx| {
         crate::browser::run_from_menu(Command::NewPrivateWindow, cx)
     });
-    cx.on_action(|_: &MoveTabToNewWindow, cx| {
+    on_item(cx, |_: &MoveTabToNewWindow, cx| {
         crate::browser::run_from_menu(Command::MoveTabToNewWindow, cx)
     });
     cx.set_menus(menus());
+}
+
+/// Has `act` done when an item of the menu bar is chosen, or its key pressed,
+/// once the toolkit is done with the window in front.
+///
+/// The toolkit gives an action to the window in front, and holds that window
+/// while it does: whatever is asked of it meanwhile is refused, and nothing
+/// says so. Done at once, quitting asked every window to close but the one
+/// the user was in, and the browser stayed.
+fn on_item<A: Action>(cx: &mut App, act: fn(&A, &mut App)) {
+    cx.on_action(move |item: &A, cx| {
+        let item = item.boxed_clone();
+        cx.defer(move |cx| {
+            if let Some(item) = item.as_any().downcast_ref::<A>() {
+                act(item, cx);
+            }
+        });
+    });
+}
+
+/// The keys of the menu bar to take from pages: see [`QUIT_KEY`]. None where
+/// the system has no such bar.
+pub fn reserved_keys() -> impl Iterator<Item = Chord> {
+    [QUIT_KEY, CLOSE_WINDOW_KEY]
+        .into_iter()
+        .filter(|_| Keyboard::here() == Keyboard::Mac)
+        .filter_map(|key| key.parse().ok())
+}
+
+/// Does what the menu bar does with `chord`, a key taken from a page.
+pub fn key_taken(chord: &Chord, cx: &mut App) {
+    let Some(taken) = reserved_keys().find(|key| key == chord) else {
+        return;
+    };
+    // The page's window is being told of the key: it is asked once it is not.
+    if taken.key == "q" {
+        cx.defer(crate::browser::quit_from_menu);
+    } else {
+        cx.defer(crate::browser::close_window_from_menu);
+    }
 }
 
 /// The browser's commands the menu bar lists, each with its item's action.
@@ -159,6 +217,8 @@ fn menus() -> Vec<Menu> {
             items: vec![
                 MenuItem::action("New Window", NewWindow),
                 MenuItem::action("New Private Window", NewPrivateWindow),
+                MenuItem::separator(),
+                MenuItem::action("Close Window", CloseWindow),
             ],
             disabled: false,
         },
@@ -204,6 +264,18 @@ fn in_window(cx: &mut App, act: impl FnOnce(&mut Window, &mut App)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_keys_taken_from_pages_are_well_formed_and_given_no_command() {
+        let keymap = Keymap::standard_for(Keyboard::Mac);
+        for key in [QUIT_KEY, CLOSE_WINDOW_KEY] {
+            let chord: Chord = key.parse().expect("a well formed chord");
+            assert_eq!(keymap.command_for(&chord), None, "{key}");
+            assert!(chord.givable(Keyboard::Mac).is_err(), "{key}");
+        }
+        let taken = reserved_keys().count();
+        assert_eq!(taken, if cfg!(target_os = "macos") { 2 } else { 0 });
+    }
 
     #[test]
     fn a_chord_is_written_as_the_toolkit_reads_keys() {

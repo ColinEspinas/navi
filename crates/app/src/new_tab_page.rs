@@ -7,6 +7,7 @@
 use crate::site_icons::{self, SiteIcons};
 use crate::{
     command_bar,
+    link_drop::{self, ImageZone},
     mod_view::ModViews,
     shell::{Intent, IntentHandler},
 };
@@ -48,6 +49,8 @@ pub struct NewTabPage {
     /// The views mods add to the page, under its sites, when any shows
     /// something.
     views: Option<Entity<ModViews>>,
+    /// An image is carried over the field.
+    image_over: bool,
 }
 
 struct Site {
@@ -90,12 +93,19 @@ impl NewTabPage {
                 .map(|chord| chord.to_string().into()),
             on_intent,
             views: None,
+            image_over: false,
         }
     }
 
     /// Shows the views mods add to the page, when any shows something.
     pub fn views(mut self, views: Option<Entity<ModViews>>) -> Self {
         self.views = views;
+        self
+    }
+
+    /// Says that an image is carried over the field, which would take it.
+    pub fn image_over(mut self, over: bool) -> Self {
+        self.image_over = over;
         self
     }
 }
@@ -111,6 +121,7 @@ impl NewTabPage {
                 .map(|chord| chord.to_string().into()),
             on_intent,
             views: None,
+            image_over: false,
         }
     }
 }
@@ -153,14 +164,22 @@ impl RenderOnce for NewTabPage {
             .text_color(colors.ink_3)
             .cursor_pointer()
             .on_hover(on_field_hover)
-            .child(Icon::new(IconName::MagnifyingGlass).size(px(command_bar::FIELD_ICON)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child("Search or enter an address"),
-            )
+            .relative()
+            .child(link_drop::image_zone(ImageZone::NewTab))
+            .map(|field| match self.image_over {
+                true => field
+                    .child(command_bar::drop_prompt(command_bar::DROP_PROMPT, cx))
+                    .child(command_bar::drop_ring(command_bar::RADIUS, cx)),
+                false => field
+                    .child(Icon::new(IconName::MagnifyingGlass).size(px(command_bar::FIELD_ICON)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child("Search or enter an address"),
+                    ),
+            })
             .when_some(self.edit_address, |field, keys| field.child(Kbd::new(keys)))
             .on_click({
                 let on_intent = on_intent.clone();

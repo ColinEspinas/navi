@@ -34,8 +34,16 @@ impl Group {
     }
 
     /// Says more beside the title.
-    pub fn description(mut self, description: impl Into<SharedString>) -> Self {
+    pub fn description(mut self, description: impl IntoElement) -> Self {
         self.card = self.card.description(description);
+        self
+    }
+}
+
+impl Group {
+    /// Ends the header with `action`; the description goes under the title.
+    pub fn action(mut self, action: impl IntoElement) -> Self {
+        self.card = self.card.action(action);
         self
     }
 }

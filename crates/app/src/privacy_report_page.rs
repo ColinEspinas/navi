@@ -17,8 +17,8 @@ use crate::{
 use blocker::Ledger;
 use browser_core::{Settings, calendar::Clock};
 use fndn::{
-    Button, ButtonSize, ButtonVariant, Card, CardBody, EmptyState, EmptyStateSize, IconName,
-    PageHeader, Shape, tokens,
+    Button, ButtonSize, ButtonVariant, Card, CardBody, EmptyState, IconName, PageHeader, Shape,
+    tokens,
 };
 use gpui::{
     AnyElement, App, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _,
@@ -86,11 +86,7 @@ impl PrivacyReportPage {
                         }),
                 )
         };
-        Card::new()
-            .child(
-                CardBody::new().child(empty.icon(IconName::ChartBar).size(EmptyStateSize::Block)),
-            )
-            .into_any_element()
+        built_in_page::empty(empty.icon(IconName::ChartBar))
     }
 
     /// The cards of the figures: the total and its shares, the last days,

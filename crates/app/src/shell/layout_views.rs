@@ -20,7 +20,7 @@ use browser_core::{
     mods::ViewPlace,
     session::PageUpdate,
 };
-use fndn::{Dialog, EmptyState, EmptyStateSize, IconName, PageHeader, Popover, tokens};
+use fndn::{Dialog, EmptyState, IconName, PageHeader, Popover, tokens};
 use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, IntoElement, ParentElement as _,
     Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
@@ -203,11 +203,11 @@ impl Shell {
             .unwrap_or_default();
         let body = match views {
             Some(views) => views.into_any_element(),
-            None => EmptyState::new("Nothing to show")
-                .hint("The mod of this page is off, gone, or shows nothing yet.")
-                .icon(IconName::Package)
-                .size(EmptyStateSize::Block)
-                .into_any_element(),
+            None => built_in_page::empty(
+                EmptyState::new("Nothing to show")
+                    .hint("The mod of this page is off, gone, or shows nothing yet.")
+                    .icon(IconName::Package),
+            ),
         };
         built_in_page::column_scrolled(
             "mod-page",

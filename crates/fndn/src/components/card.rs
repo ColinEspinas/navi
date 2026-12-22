@@ -14,7 +14,8 @@ use gpui::{
 #[derive(IntoElement, Default)]
 pub struct Card {
     title: Option<SharedString>,
-    description: Option<SharedString>,
+    description: Option<AnyElement>,
+    action: Option<AnyElement>,
     danger: bool,
     fill: bool,
     children: Vec<AnyElement>,
@@ -31,9 +32,16 @@ impl Card {
         self
     }
 
+    /// Ends the header with `action`, such as the button that adds to what
+    /// the card lists. The description is then under the title.
+    pub fn action(mut self, action: impl IntoElement) -> Self {
+        self.action = Some(action.into_any_element());
+        self
+    }
+
     /// Says more beside the title. Shown only with one.
-    pub fn description(mut self, description: impl Into<SharedString>) -> Self {
-        self.description = Some(description.into());
+    pub fn description(mut self, description: impl IntoElement) -> Self {
+        self.description = Some(description.into_any_element());
         self
     }
 
@@ -74,6 +82,7 @@ impl RenderOnce for Card {
                 card.child(
                     CardHeader::new(title)
                         .when_some(self.description, CardHeader::description)
+                        .when_some(self.action, CardHeader::action)
                         .when(self.danger, CardHeader::danger)
                         .when(alone, CardHeader::unruled),
                 )
@@ -87,11 +96,13 @@ impl RenderOnce for Card {
     }
 }
 
-/// The head of a card: its title, and a few words beside it.
+/// The head of a card: its title, and a few words beside it, or under it
+/// when the header ends with an action.
 #[derive(IntoElement)]
 pub struct CardHeader {
     title: SharedString,
-    description: Option<SharedString>,
+    description: Option<AnyElement>,
+    action: Option<AnyElement>,
     keys: Option<SharedString>,
     danger: bool,
     /// No rule under it: nothing follows it in its card.
@@ -103,14 +114,22 @@ impl CardHeader {
         Self {
             title: title.into(),
             description: None,
+            action: None,
             keys: None,
             danger: false,
             unruled: false,
         }
     }
 
-    pub fn description(mut self, description: impl Into<SharedString>) -> Self {
-        self.description = Some(description.into());
+    pub fn description(mut self, description: impl IntoElement) -> Self {
+        self.description = Some(description.into_any_element());
+        self
+    }
+
+    /// Ends the header with `action`, and puts the description under the
+    /// title.
+    pub fn action(mut self, action: impl IntoElement) -> Self {
+        self.action = Some(action.into_any_element());
         self
     }
 
@@ -137,6 +156,10 @@ impl CardHeader {
 impl RenderOnce for CardHeader {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors();
+        let (under, beside) = match self.action {
+            Some(_) => (self.description, None),
+            None => (None, self.description),
+        };
         div()
             .flex()
             .flex_wrap()
@@ -154,9 +177,17 @@ impl RenderOnce for CardHeader {
                     .text_size(px(tokens::TEXT_SM))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(if self.danger { colors.red } else { colors.ink })
-                    .child(self.title),
+                    .child(self.title)
+                    .when_some(under, |title, description| {
+                        title.child(
+                            div()
+                                .font_weight(FontWeight::NORMAL)
+                                .text_color(colors.ink_2)
+                                .child(description),
+                        )
+                    }),
             )
-            .when_some(self.description, |header, description| {
+            .when_some(beside, |header, description| {
                 header.child(
                     div()
                         .min_w_0()
@@ -164,6 +195,9 @@ impl RenderOnce for CardHeader {
                         .text_color(colors.ink_2)
                         .child(description),
                 )
+            })
+            .when_some(self.action, |header, action| {
+                header.child(div().flex_none().child(action))
             })
             .when_some(self.keys, |header, keys| {
                 header.child(

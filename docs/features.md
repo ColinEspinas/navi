@@ -594,7 +594,16 @@ version see the [README](../README.md); for how it is built, see
 - A command bar on Arc's chords (`Ctrl+T` for a new tab, `Ctrl+L` on the
   current address) that opens addresses, searches, switches to open tabs,
   returns to visited pages and runs the commands it is given the name of.
-  Bangs such as `!w`, `!gh`, `!mdn` are resolved locally.
+  Bangs such as `!w`, `!gh`, `!mdn` are resolved locally. A bang typed
+  first becomes a chip with its engine's name once a space follows it;
+  `Backspace` at the start of the text takes it away.
+- Searching with an image: pasted in the command bar, or dropped on it, on
+  the new tab page's field or on the address field, from the file manager,
+  a page or another program. It stands in the field as a chip, with a way to
+  take it away; words can be added where the engine takes both, and `Enter`
+  searches. When the engine takes no image, the bar says so and lists those
+  that do, for this search only. Google (Lens) and Bing are the engines Navi
+  comes with that take one. A photo of a phone (HEIC) is read on a Mac.
 - What was closed, in the command bar, as in Chrome and Arc: with nothing
   typed it lists first the windows closed while another stayed open
   ("Window · 4 tabs", its spaces' names beside it), then the
@@ -728,7 +737,8 @@ version see the [README](../README.md); for how it is built, see
 - The page's menu: the other button of the pointer on a page opens the
   browser's own menu where the pointer is, with what can be done there. On a
   link: open it in a new tab, peek at it, download it, copy its address. On
-  an image: open it, save it, copy its address. On selected text: copy it,
+  an image: search it on the engine for images, or on one picked when the
+  user's takes none, open it, save it, copy it, copy its address. On selected text: copy it,
   or search for it. In a field: cut, copy, paste, select all. Elsewhere:
   back, forward, reload, print. Always: inspect what was pointed at in the
   developer tools.
@@ -1252,11 +1262,18 @@ and Navi's own is used.
 
 ## Settings and appearance
 
-- Settings (`Ctrl+,`), sorted in tabs: startup and search engine; theme,
+- Settings (`Ctrl+,`), sorted in tabs: startup; the search engines; theme,
   motion and layout; the blocker, the cookies, the sites' settings, the history
   and clearing it, the list of downloads and forgetting it; the keyboard
   shortcuts. They are kept in `settings.json` in the profile.
+- The search section lists every engine with its bang, what it can do
+  (suggestions, images) and the mod that gives it, when one does. The engine
+  searched is chosen there, and another for images. The user adds engines of
+  their own: a name, a bang nobody has, a search address with `%s`, and the
+  addresses for suggestions and for images on the same site. They can be
+  changed, and removed with a moment to undo.
 - Each section of the settings has an address: `about:settings` (General),
+  `about:settings/search`,
   `about:settings/appearance`, `about:settings/privacy`, `about:settings/agents`,
   `about:settings/shortcuts` (`about:settings/general` too, whatever the
   case, with or without a slash at the end). Picking a section in the list
@@ -1321,7 +1338,8 @@ and Navi's own is used.
 
 - A mod is a folder of the profile's `mods` folder with a `mod.json`. It
   adds sites to search, each with its bang and, if the site has them at an
-  address of its own, its suggestions; names of tracking parameters to take
+  address of its own, its suggestions, and how it is searched with an image;
+  names of tracking parameters to take
   out of links; keys, given to commands or taken from them; styles: a
   stylesheet of its folder for each site it names, which that site's pages
   and frames take with their own; scripts: a script of its folder for

@@ -950,18 +950,13 @@ impl ModsPage {
                         .on_click(again),
                 )
                 .into_any_element(),
-            Gallery::Listed { mods, .. } if mods.is_empty() => Card::new()
-                .child(
-                    CardBody::new().child(
-                        EmptyState::new("No mods published yet")
-                            .hint(format!(
-                                "Publish yours on GitHub with the topic {TOPIC} and it shows here."
-                            ))
-                            .icon(IconName::Storefront)
-                            .size(EmptyStateSize::Block),
-                    ),
-                )
-                .into_any_element(),
+            Gallery::Listed { mods, .. } if mods.is_empty() => built_in_page::empty(
+                EmptyState::new("No mods published yet")
+                    .hint(format!(
+                        "Publish yours on GitHub with the topic {TOPIC} and it shows here."
+                    ))
+                    .icon(IconName::Storefront),
+            ),
             Gallery::Listed { mods, .. } => div()
                 .flex()
                 .flex_wrap()
