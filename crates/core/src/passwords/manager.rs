@@ -14,7 +14,7 @@
 //! read. Only what the browser itself makes goes among the arguments: an id
 //! the manager gave, checked to be of its own form, and the tool's options.
 
-use super::{LoginOrigin, Secret, origin::Match};
+use super::{LoginOrigin, Secret, local::Whole as WholeLogin, origin::Match};
 use serde_json::Value;
 use std::fmt;
 use zeroize::{Zeroize as _, Zeroizing};
@@ -307,6 +307,15 @@ pub trait Manager: Send + Sync {
     fn one_time_code(&self, entry: &Entry) -> Result<Secret, Problem>;
     /// Saves `login`, and lists it.
     fn create(&self, login: &NewLogin) -> Result<Entry, Problem>;
+    /// Saves everything `login` holds, moved from this device: its name,
+    /// its websites, its note and the key of its one-time codes too.
+    fn take_in(&self, login: &WholeLogin) -> Result<Entry, Problem> {
+        let _ = login;
+        Err(Problem::Refused(format!(
+            "Logins can't be moved to {}.",
+            self.id().name()
+        )))
+    }
     /// Gives `entry` a new password, leaving the rest of it as it is.
     fn set_password(&self, entry: &Entry, password: &Secret) -> Result<(), Problem>;
     /// The address that opens `entry` in the manager's own app or site.

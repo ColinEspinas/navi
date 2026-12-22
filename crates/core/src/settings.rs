@@ -124,6 +124,9 @@ pub struct Settings {
     /// Whether the browser offers to save a password the user signs in
     /// with, in their password manager.
     pub offer_saving_passwords: bool,
+    /// Whether the service of known breaches is asked about the passwords
+    /// kept on this device: see `passwords::health`.
+    pub check_breached_passwords: bool,
     /// The sites the user said never to offer saving a password on, by
     /// origin.
     never_save_passwords: BTreeSet<LoginOrigin>,
@@ -230,6 +233,7 @@ impl Default for Settings {
             update_by_itself: true,
             app_links_always_opened: BTreeSet::new(),
             offer_saving_passwords: true,
+            check_breached_passwords: true,
             never_save_passwords: BTreeSet::new(),
             password_managers: PasswordManagers::default(),
             keys: KeyChanges::default(),

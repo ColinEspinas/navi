@@ -990,19 +990,46 @@ and Navi's own is used.
   folder). The file is written whole, in one step, at each change. One that
   cannot be decrypted is set aside beside it (`passwords.vault.unreadable-…`),
   never overwritten, and the page offers to delete those copies. The file
-  older versions kept is this one: its logins are there. A login opens on
-  the page to see and change its name, its password and the key of its
-  one-time codes, and is deleted after asking.
-- Importing: "Import…" reads the file another browser or password manager
-  exports (a table of comma-separated values: Chrome and the browsers made
-  from Chromium, Firefox, Safari, Bitwarden, 1Password, Proton Pass) and
-  adds its logins to this device, with their keys of one-time codes where
-  the file has them (`login_totp`, `otpauth`, `totp`). A login saved
+  older versions kept is this one: its logins are there.
+- A login on this device holds one or several websites, a name, a username,
+  a password, the key of its one-time codes, a note, and the passwords it
+  had before (the last 20, each with the day it was replaced). "Add login"
+  makes one by hand, with a strong password if asked. Logins saved for one
+  site are offered on another that Apple's list says shares its accounts
+  (`vendor/password-manager-resources`), apart, both being encrypted.
+- Asking who it is: a login on this device opens, and its passwords and
+  codes are shown and copied, once the system confirmed the user (Touch ID,
+  Apple Watch or the account's password on macOS, Windows Hello on
+  Windows). That holds for five minutes, and ends sooner when the screen
+  locks, the page is opened anew or the window closes; a login left open
+  closes then, or hides what is secret if it has changes not saved. An
+  export always asks. Filling does not ask. Where the system cannot ask,
+  the browser does, in a dialog of its own.
+- Password health: the passwords on this device found in a breach (see
+  [privacy.md](privacy.md#passwords-found-in-breaches)), used for several
+  sites that are not one account, or easy to guess (zxcvbn, 2 of 4 or
+  less). "Change password" opens the page the site has for it, or the site.
+  Each can be dismissed, and brought back.
+- Deleted logins stay in Recently deleted for 30 days, to restore.
+- "Move to…" saves a login in 1Password or Bitwarden, when one is unlocked,
+  with its websites, note and key of codes, then puts it in Recently
+  deleted. Earlier passwords are not moved.
+- Not saved yet: passwords made for a site and not saved with a login are
+  listed for 30 days, to save or discard.
+- The list goes by site, the logins of one site together, or by the last
+  used, known for the logins on this device. The search looks at names,
+  usernames and every website.
+- Importing: "Import…" says how to export logins from each browser and
+  password manager, then reads the file chosen (a table of comma-separated
+  values: Chrome, Edge, Arc, Firefox, Safari, Bitwarden, 1Password, Proton
+  Pass, LastPass, Dashlane, Keeper). No other program's own files are read.
+  It adds its logins to this device, with their names, notes and keys of
+  one-time codes where the file has them. A login saved
   already under the same name for the same origin is left as it is. The
   page says what was added, and to delete the file.
 - Exporting: "Export…" says first that the file holds every password on
   this device in the clear, then asks where to write it (`Passwords.csv`
-  in the downloads folder by default), readable by the user alone on
+  in the user's downloads folder by default), readable by the user alone on
   macOS. Its columns are Chrome's (`name`, `url`, `username`, `password`,
   `note`), which every other browser and password manager imports, then
   `totp`; Navi reads it back whole.
@@ -1103,10 +1130,10 @@ and Navi's own is used.
 - The page "Addresses and cards" (`about:autofill`, the command of that
   name, Settings > Privacy > Passwords and autofill, or the list's last
   row) lists, adds, changes and deletes them (deleting asks first). A card
-  number shows in full only after Windows Hello confirms it is the user,
-  and changing a card asks the same; on macOS, and where Windows Hello is
-  not set up, the browser asks in a dialog of its own, which stops a slip
-  but not someone at a computer left unlocked.
+  number shows in full only after Touch ID, the Mac's password or Windows
+  Hello confirms it is the user, and changing a card asks the same; where
+  the system cannot ask, the browser does in a dialog of its own, which
+  stops a slip but not someone at a computer left unlocked.
 - They are kept in `autofill.vault` in the profile, encrypted
   (XChaCha20-Poly1305) under a random key of their own that the system
   keeps for the user's account (the Credential Manager on Windows, the

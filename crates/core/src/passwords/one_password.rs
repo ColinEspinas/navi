@@ -34,6 +34,7 @@
 
 use super::{
     LoginOrigin, Secret,
+    local::Whole as WholeLogin,
     manager::{
         self, Command, Entry, Manager, ManagerId, NewLogin, Problem, Revealed, Runner, Vault,
         Whole, first_line,
@@ -226,6 +227,89 @@ impl OnePassword {
     }
 }
 
+impl OnePassword {
+    /// Creates an item of all `login` holds.
+    fn save(&self, login: &WholeLogin, tags: &[String]) -> Result<Entry, Problem> {
+        let account = checked(&self.account)?;
+        let vault = checked(&self.vault)?;
+        let title = login.shown_title();
+        let urls: Vec<Value> = login
+            .origins
+            .iter()
+            .enumerate()
+            .map(|(place, origin)| {
+                json!({ "label": "website", "primary": place == 0, "href": origin.as_str() })
+            })
+            .collect();
+        let mut fields = vec![
+            json!({
+                "id": "username", "type": "STRING", "purpose": "USERNAME",
+                "label": "username", "value": login.username,
+            }),
+            json!({
+                "id": "password", "type": "CONCEALED", "purpose": "PASSWORD",
+                "label": "password", "value": login.password.expose(),
+            }),
+        ];
+        if !login.note.is_empty() {
+            fields.push(json!({
+                "id": "notesPlain", "type": "STRING", "purpose": "NOTES",
+                "label": "notesPlain", "value": login.note.expose(),
+            }));
+        }
+        if let Some(key) = &login.one_time {
+            fields.push(json!({
+                "type": "OTP", "label": "one-time password", "value": key.expose(),
+            }));
+        }
+        let item = Whole(json!({
+            "title": title,
+            "category": "LOGIN",
+            "tags": tags,
+            "urls": urls,
+            "fields": fields,
+        }));
+        let answer = manager::run(
+            self.runner.as_ref(),
+            ID,
+            Self::command(
+                self.session.as_ref(),
+                [
+                    "item",
+                    "create",
+                    "--account",
+                    account,
+                    "--vault",
+                    vault,
+                    "--format",
+                    "json",
+                    "-",
+                ],
+            )
+            .input(manager::json(&item.0)?),
+            problem,
+        )?;
+        let created: Item = manager::read(&answer, "op item create")?;
+        if !is_id(&created.id) {
+            return Err(Problem::Failed("op item create gave no id".into()));
+        }
+        Ok(Entry {
+            manager: ID,
+            id: created.id,
+            vault: Some(created.vault.map_or_else(
+                || Vault {
+                    id: self.vault.clone(),
+                    name: String::new(),
+                },
+                Into::into,
+            )),
+            title,
+            username: login.username.clone(),
+            origins: login.origins.clone(),
+        })
+    }
+}
+
 impl Manager for OnePassword {
     fn id(&self) -> ManagerId {
         ID
@@ -269,63 +353,17 @@ impl Manager for OnePassword {
     }
 
     fn create(&self, login: &NewLogin) -> Result<Entry, Problem> {
-        let account = checked(&self.account)?;
-        let vault = checked(&self.vault)?;
-        let title = login.origin.site();
-        let item = Whole(json!({
-            "title": title,
-            "category": "LOGIN",
-            "tags": login.tags,
-            "urls": [{ "label": "website", "primary": true, "href": login.origin.as_str() }],
-            "fields": [
-                {
-                    "id": "username", "type": "STRING", "purpose": "USERNAME",
-                    "label": "username", "value": login.username,
-                },
-                {
-                    "id": "password", "type": "CONCEALED", "purpose": "PASSWORD",
-                    "label": "password", "value": login.password.expose(),
-                },
-            ],
-        }));
-        let answer = manager::run(
-            self.runner.as_ref(),
-            ID,
-            Self::command(
-                self.session.as_ref(),
-                [
-                    "item",
-                    "create",
-                    "--account",
-                    account,
-                    "--vault",
-                    vault,
-                    "--format",
-                    "json",
-                    "-",
-                ],
-            )
-            .input(manager::json(&item.0)?),
-            problem,
-        )?;
-        let created: Item = manager::read(&answer, "op item create")?;
-        if !is_id(&created.id) {
-            return Err(Problem::Failed("op item create gave no id".into()));
-        }
-        Ok(Entry {
-            manager: ID,
-            id: created.id,
-            vault: Some(created.vault.map_or_else(
-                || Vault {
-                    id: self.vault.clone(),
-                    name: String::new(),
-                },
-                Into::into,
-            )),
-            title,
+        let whole = WholeLogin {
             username: login.username.clone(),
+            password: login.password.clone(),
             origins: vec![login.origin.clone()],
-        })
+            ..WholeLogin::default()
+        };
+        self.save(&whole, &login.tags)
+    }
+
+    fn take_in(&self, login: &WholeLogin) -> Result<Entry, Problem> {
+        self.save(login, &[])
     }
 
     fn set_password(&self, entry: &Entry, password: &Secret) -> Result<(), Problem> {
@@ -758,6 +796,38 @@ mod tests {
         assert_eq!(input["urls"][0]["href"], "https://example.com");
         assert_eq!(input["fields"][1]["purpose"], "PASSWORD");
         assert_eq!(input["fields"][1]["value"], "s3cret pass");
+    }
+
+    #[test]
+    fn a_login_moved_takes_all_it_holds() {
+        let (op, fake) = manager(Fake::default().answer(
+            &["item", "create"],
+            r#"{"id":"newitemid","title":"Work","vault":{"id":"v1private","name":"Private"}}"#,
+        ));
+        let moved = op
+            .take_in(&WholeLogin {
+                title: "Work".into(),
+                username: "ada".into(),
+                password: "s3cret pass".into(),
+                origins: ["https://example.com", "https://example.net"]
+                    .into_iter()
+                    .filter_map(LoginOrigin::of)
+                    .collect(),
+                one_time: Some("JBSWY3DPEHPK3PXP".into()),
+                note: "a note".into(),
+            })
+            .expect("moved");
+        assert_eq!(moved.title, "Work");
+        let said = fake.all_arguments();
+        assert!(!said.contains("s3cret") && !said.contains("JBSWY"));
+        let asked = &fake.asked()[0];
+        let input: Value =
+            serde_json::from_str(asked.input.as_deref().expect("input")).expect("json");
+        assert_eq!(input["urls"][1]["href"], "https://example.net");
+        assert_eq!(input["urls"][1]["primary"], false);
+        assert_eq!(input["fields"][2]["purpose"], "NOTES");
+        assert_eq!(input["fields"][3]["type"], "OTP");
+        assert_eq!(input["fields"][3]["value"], "JBSWY3DPEHPK3PXP");
     }
 
     #[test]

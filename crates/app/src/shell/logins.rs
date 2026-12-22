@@ -450,7 +450,8 @@ impl Shell {
         let engine = self.engine.clone();
         cx.spawn(async move |shell, cx| match revealed.await {
             Ok(revealed) => {
-                passwords.update(cx, |passwords, _| {
+                passwords.update(cx, |passwords, cx| {
+                    passwords.used_now(&login.entry, cx);
                     passwords.remember_filled(
                         &login.entry,
                         &field.origin,
