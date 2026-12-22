@@ -1,6 +1,17 @@
 {
   "releases": [
     {
+      "version": "0.4.2",
+      "date": "2026-12-22",
+      "changes": [
+        "Drag a tab up among the pinned tabs, or into a folder, to pin it there. Drag it back down to unpin it.",
+        "Drag a group among the pinned tabs and it becomes a folder. Drag a folder down and it becomes a group. Their right-click menus do it too.",
+        "Ctrl+D (⌘D on a Mac) with the pointer on a folder or a group unpins or pins it.",
+        "On Windows, agents that need Node.js start however the browser was opened. Without Node.js, the chat says so.",
+        "Signing in to Claude no longer opens a terminal window."
+      ]
+    },
+    {
       "version": "0.4.1",
       "date": "2026-12-22",
       "changes": [
