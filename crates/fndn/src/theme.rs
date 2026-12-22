@@ -2,7 +2,10 @@
 
 use crate::tokens::{self, Palette, ShadowLayer, Shadows};
 use gpui::{App, BoxShadow, Global, Hsla, Rgba, SharedString, WindowAppearance, point, px};
-use std::sync::{Mutex, PoisonError};
+use std::{
+    cell::Cell,
+    sync::{Mutex, PoisonError},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -31,6 +34,9 @@ pub struct Theme {
     reduced_motion: bool,
     light: Colors,
     dark: Colors,
+    /// The palette of the part of the window being drawn, when it has one
+    /// of its own: see [`toned`](crate::toned()).
+    tone: Cell<Option<&'static Palette>>,
 }
 
 /// The colors of one mode, and the shadows that take theirs from them.
@@ -67,6 +73,7 @@ impl Theme {
             reduced_motion: false,
             light: Colors::of(Mode::Light),
             dark: Colors::of(Mode::Dark),
+            tone: Cell::new(None),
         }
     }
 
@@ -162,7 +169,16 @@ impl Theme {
     }
 
     pub fn colors(&self) -> &'static Palette {
-        self.of(self.mode).palette
+        self.tone
+            .get()
+            .unwrap_or_else(|| self.of(self.mode).palette)
+    }
+
+    /// Has `palette` given as the theme's colors from now on, or the
+    /// theme's own with none, and says which was before: for
+    /// [`toned`](crate::toned()), which puts it back.
+    pub(crate) fn tone(&self, palette: Option<&'static Palette>) -> Option<&'static Palette> {
+        self.tone.replace(palette)
     }
 
     pub fn shadows(&self) -> &'static Shadows {
