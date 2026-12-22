@@ -43,6 +43,11 @@
 //! drawn over what would take it, so it turns faint there, showing what is
 //! under it lit.
 //!
+//! A folder of the list is carried by its row as a tab is, with what it
+//! holds: its list draws it closed meanwhile ([`carried_folder`]). It goes
+//! between rows, and onto a folder when the list says so; the rows of a
+//! split, and those [`Slots::closed_to_folders`], stay together.
+//!
 //! The drag itself is GPUI's. It tells a press from a pull, draws what is
 //! carried at the pointer, and ends when the button is let go, wherever that
 //! is. While it lasts it shows no tooltip, and nothing is under the pointer.
@@ -147,6 +152,9 @@ pub struct Slots {
     /// split there: see [`split_landing`]. A list that leaves this empty
     /// moves the tabs of a split together.
     pub splits: Vec<SplitRows>,
+    /// The rows a carried folder does not go among, nor onto: those of each
+    /// group, for a group is in no other.
+    pub closed_to_folders: Vec<SplitRows>,
 }
 
 impl Slots {
@@ -170,6 +178,7 @@ impl Slots {
         pointer: Point<Pixels>,
         from: usize,
         last: usize,
+        takes: &dyn Fn(usize) -> bool,
     ) -> Option<(usize, Option<usize>)> {
         let list = self.scroll.bounds();
         let scrolled = self.scroll.offset();
@@ -200,7 +209,7 @@ impl Slots {
             if let Some(pitch) = onto {
                 // As far as its start would be, the pointer at its middle.
                 let along = f32::from(pointed) - pitch / 2.;
-                landing_or_onto(&self.groups, from, along, last)
+                landing_or_onto(&self.groups, from, along, last, takes)
             } else {
                 (landing_in(&self.groups, from, along), None)
             }
@@ -657,12 +666,14 @@ const ONTO: std::ops::Range<f32> = 0.2..0.8;
 /// where that leaves them. Onto a row, it stays drawn where it was, or next
 /// to that row when it was further, and the position it lands at is that,
 /// with the row's: the second of the pair, counted as the rows were before
-/// the tab was taken.
+/// the tab was taken. A row `takes` says no to is only gone past, at its
+/// middle.
 fn landing_or_onto(
     groups: &[Group],
     from: usize,
     along: f32,
     last: usize,
+    takes: &dyn Fn(usize) -> bool,
 ) -> (usize, Option<usize>) {
     let Some((index, first)) = group_of(groups, from) else {
         return (from, None);
@@ -693,9 +704,11 @@ fn landing_or_onto(
         } else {
             among_others
         };
-        return (first + before, Some(first + row));
+        if takes(first + row) {
+            return (first + before, Some(first + row));
+        }
     }
-    let lands = match (slot > last, share < ONTO.start) {
+    let lands = match (slot > last, share < 0.5) {
         (true, true) => slot - 1,
         (true, false) => slot,
         (false, true) => slot,
@@ -783,6 +796,9 @@ pub fn cancel(window: &mut Window, cx: &mut App) -> bool {
 /// The tab a drag carries: what GPUI's drag holds.
 struct DraggedTab(TabId);
 
+/// The folder a drag carries: only its list takes one.
+struct DraggedFolder;
+
 /// Which of the elements that take a tab the pointer carries one over, by
 /// the key each was given: see [`taking`]. [`ELSEWHERE`] while another
 /// window would take it.
@@ -801,18 +817,43 @@ const ELSEWHERE: u64 = u64::MAX;
 /// each window learns from this whether the drag is its own.
 #[derive(Clone, Copy, Debug)]
 pub struct Taken {
-    pub tab: TabId,
+    pub row: Row,
     pub window: WindowId,
     pub at: Point<Pixels>,
 }
 
+impl Taken {
+    /// The tab taken, when it is one.
+    pub fn tab(self) -> Option<TabId> {
+        match self.row {
+            Row::Tab(tab) => Some(tab),
+            Row::Folder(_) => None,
+        }
+    }
+}
+
 impl Global for Taken {}
 
-/// Notes that the drag starting now in `window` takes `tab`.
-fn note_taken(tab: TabId, window: &Window, cx: &mut App) {
+/// Whether a tab is carried, in a list of `window`: see [`in_progress`],
+/// which a folder carried is too.
+pub fn carrying_tab(window: &Window, cx: &App) -> bool {
+    in_progress(window, cx) && carried_folder(window, cx).is_none()
+}
+
+/// The folder carried in a list of `window`, while one is.
+pub fn carried_folder(window: &Window, cx: &App) -> Option<FolderId> {
+    let here = window.window_handle().window_id();
+    match taken(cx).filter(|taken| taken.window == here)?.row {
+        Row::Folder(folder) => Some(folder),
+        Row::Tab(_) => None,
+    }
+}
+
+/// Notes that the drag starting now in `window` takes `row`.
+fn note_taken(row: Row, window: &Window, cx: &mut App) {
     cx.set_global(OverTaker(None));
     cx.set_global(Taken {
-        tab,
+        row,
         window: window.window_handle().window_id(),
         at: window.mouse_position(),
     });
@@ -920,7 +961,7 @@ pub fn carry(
 ) -> Stateful<Div> {
     let draw: Draw = Rc::new(draw);
     element.on_drag(DraggedTab(tab), move |_, _, window, cx| {
-        note_taken(tab, window, cx);
+        note_taken(Row::Tab(tab), window, cx);
         let draw = draw.clone();
         cx.new(|_| CarriedTab { draw })
     })
@@ -969,9 +1010,9 @@ struct Kept {
     let_go: bool,
 }
 
-/// A tab the pointer holds.
+/// A tab, or a folder, the pointer holds.
 struct Held {
-    tab: TabId,
+    row: Row,
     /// Where on the tab the pointer took it, from the tab's corner.
     grip: Point<Pixels>,
     /// It was carried away from its place, even if it is back there: letting
@@ -994,7 +1035,7 @@ struct Held {
 /// The tab a drag carries, as its list is to draw it this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Carried {
-    tab: TabId,
+    row: Row,
     /// Its position among the rows, and the one it would land at.
     from: usize,
     to: usize,
@@ -1039,6 +1080,12 @@ pub enum Landed {
     OutOfSplit { tab: TabId, to: usize },
     /// Pulled nowhere: a click on it.
     Clicked(TabId),
+    /// A folder, at another position among the rows.
+    FolderMoved { folder: FolderId, to: usize },
+    /// A folder, onto the row at this position among the rows.
+    FolderOnto { folder: FolderId, row: usize },
+    /// A folder pulled nowhere: a click on it.
+    FolderClicked(FolderId),
 }
 
 impl Landed {
@@ -1054,7 +1101,11 @@ impl Landed {
                 tab,
                 Some(Box::new(Intent::MoveTab(tab, to))),
             )),
-            Landed::Onto { .. } => None,
+            // Such a list has no folder to carry.
+            Landed::Onto { .. }
+            | Landed::FolderMoved { .. }
+            | Landed::FolderOnto { .. }
+            | Landed::FolderClicked(_) => None,
         }
     }
 }
@@ -1062,7 +1113,20 @@ impl Landed {
 impl Carried {
     /// What letting the tab go landed it as.
     fn release(self) -> Option<Landed> {
-        let tab = self.tab;
+        let tab = match self.row {
+            Row::Tab(tab) => tab,
+            Row::Folder(folder) => {
+                return match self.onto {
+                    Some(row) => Some(Landed::FolderOnto { folder, row }),
+                    None if self.to != self.from => Some(Landed::FolderMoved {
+                        folder,
+                        to: self.to,
+                    }),
+                    None if !self.strayed => Some(Landed::FolderClicked(folder)),
+                    None => None,
+                };
+            }
+        };
         if let Some(row) = self.onto {
             return Some(Landed::Onto { tab, row });
         }
@@ -1084,12 +1148,25 @@ impl Carried {
     }
 }
 
-/// A row of a list a tab is carried in: a tab, or a folder of the pinned
-/// tabs, which is not carried but takes a tab let go onto it.
+/// A row of a list a tab is carried in: a tab, or a folder or a group,
+/// which takes a tab let go onto it and is carried too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Row {
     Tab(TabId),
     Folder(FolderId),
+}
+
+/// The part of a row it is dragged by, all of it but `spared` at its end.
+fn grip_over(key: impl Into<ElementId>, spared: f32) -> Stateful<Div> {
+    div()
+        .id(key)
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left_0()
+        .right(px(spared))
+        // The pointer keeps this shape while it carries the row.
+        .cursor_pointer()
 }
 
 /// What a list asks for when a tab lands in it.
@@ -1145,7 +1222,8 @@ impl TabDrag {
             let mut ends = HashMap::new();
             let carried = kept.held.as_mut().and_then(|held| {
                 // A tab that closed while it was carried lands nowhere.
-                let from = rows.iter().position(|row| *row == Row::Tab(held.tab))?;
+                let from = rows.iter().position(|row| *row == held.row)?;
+                let folder = matches!(held.row, Row::Folder(_));
                 // The list scrolls under the tab first: the tab lands where
                 // that leaves the others.
                 let elapsed = held.scrolled_at.map_or(Duration::ZERO, |at| {
@@ -1155,9 +1233,19 @@ impl TabDrag {
                 held.scrolled_at = scrolling.then_some(now);
                 let corner = pointer - held.grip;
                 let last = held.drawn_at.unwrap_or(from);
-                let landing = slots.landing(corner, pointer, from, last);
+                // A tab goes onto any row; a folder onto another folder, and
+                // a group onto none.
+                let takes = |at: usize| {
+                    !folder
+                        || matches!(rows.get(at), Some(Row::Folder(_)))
+                            && !slots.closed_to_folders.iter().any(|rows| rows.holds(at))
+                };
+                let landing = slots.landing(corner, pointer, from, last, &takes);
                 let own = slots.splits.iter().position(|split| split.holds(from));
-                let bands = bands(&slots.splits, from, whole);
+                let mut bands = bands(&slots.splits, from, whole || folder);
+                if folder {
+                    bands.extend(self::bands(&slots.closed_to_folders, from, true));
+                }
                 // Between rows, and not onto one, it may land in a split.
                 let (to, onto, into) = match landing {
                     Some((to, None)) => {
@@ -1174,7 +1262,9 @@ impl TabDrag {
                 let to = to.unwrap_or(from);
                 held.drawn_at = Some(to);
                 held.drawn_into = into;
-                ends = drawn_ends(&bands, rows, from, to, into);
+                // The rows of a group stay together, and are drawn as no split.
+                let split_bands = &bands[..slots.splits.len()];
+                ends = drawn_ends(split_bands, rows, from, to, into);
                 let into = into.and_then(|split| {
                     let (beside, after) = beside_in(rows, from, to, *bands.get(split)?)?;
                     Some(InSplit {
@@ -1184,7 +1274,7 @@ impl TabDrag {
                     })
                 });
                 Some(Carried {
-                    tab: held.tab,
+                    row: held.row,
                     from,
                     to,
                     onto,
@@ -1235,14 +1325,24 @@ impl TabDrag {
     /// Whether `tab` is the one carried: it is under the pointer, and its
     /// place in the list is drawn empty.
     pub fn carries(&self, tab: TabId) -> bool {
-        self.carried.is_some_and(|carried| carried.tab == tab)
+        self.carried
+            .is_some_and(|carried| carried.row == Row::Tab(tab))
+    }
+
+    /// Whether the folder `folder` is the one carried, with what it holds.
+    pub fn carries_folder(&self, folder: FolderId) -> bool {
+        self.carried
+            .is_some_and(|carried| carried.row == Row::Folder(folder))
     }
 
     /// The tab carried with the whole of its split, Alt held, if one is.
     pub fn carries_whole_split(&self) -> Option<TabId> {
         self.carried
             .filter(|carried| carried.whole)
-            .map(|carried| carried.tab)
+            .and_then(|carried| match carried.row {
+                Row::Tab(tab) => Some(tab),
+                Row::Folder(_) => None,
+            })
     }
 
     /// The row the carried tab would be let go onto, by its position among
@@ -1290,38 +1390,55 @@ impl TabDrag {
         spared: f32,
         draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
     ) -> Stateful<Div> {
+        let taking = self.takes(Row::Tab(tab), draw);
+        grip_over(key, spared).on_drag(DraggedTab(tab), move |_, grip, window, cx| {
+            taking(grip, window, cx)
+        })
+    }
+
+    /// What the folder `folder` is dragged by, as [`TabDrag::grip`] has a
+    /// tab: all of its row.
+    pub fn folder_grip(
+        &self,
+        key: impl Into<ElementId>,
+        folder: FolderId,
+        draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
+    ) -> Stateful<Div> {
+        let taking = self.takes(Row::Folder(folder), draw);
+        grip_over(key, 0.).on_drag(DraggedFolder, move |_, grip, window, cx| {
+            taking(grip, window, cx)
+        })
+    }
+
+    /// Has the pointer hold `row`, taken at a point of it, once a press on
+    /// it becomes a pull, and gives what is drawn under the pointer.
+    fn takes(
+        &self,
+        row: Row,
+        draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
+    ) -> impl Fn(Point<Pixels>, &mut Window, &mut App) -> Entity<CarriedTab> + 'static {
         let kept = self.kept.clone();
         let draw: Draw = Rc::new(draw);
-        div()
-            .id(key)
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left_0()
-            .right(px(spared))
-            // The pointer keeps this shape while it carries the tab.
-            .cursor_pointer()
-            // GPUI calls this once, when the press becomes a pull.
-            .on_drag(DraggedTab(tab), move |dragged, grip, window, cx| {
-                let held = Held {
-                    tab: dragged.0,
-                    grip,
-                    strayed: false,
-                    // Wherever the pointer is when the list is drawn next,
-                    // it has been no nearer an end.
-                    held_off: [1.; 2],
-                    scrolled_at: None,
-                    drawn_at: None,
-                    drawn_into: None,
-                };
-                kept.update(cx, |kept, cx| {
-                    kept.held = Some(held);
-                    cx.notify();
-                });
-                note_taken(dragged.0, window, cx);
-                let draw = draw.clone();
-                cx.new(|_| CarriedTab { draw })
-            })
+        move |grip, window, cx| {
+            let held = Held {
+                row,
+                grip,
+                strayed: false,
+                // Wherever the pointer is when the list is drawn next, it
+                // has been no nearer an end.
+                held_off: [1.; 2],
+                scrolled_at: None,
+                drawn_at: None,
+                drawn_into: None,
+            };
+            kept.update(cx, |kept, cx| {
+                kept.held = Some(held);
+                cx.notify();
+            });
+            note_taken(row, window, cx);
+            let draw = draw.clone();
+            cx.new(|_| CarriedTab { draw })
+        }
     }
 
     /// Has `list`, which holds the tabs, take the tab that is let go over it
@@ -1345,11 +1462,14 @@ impl TabDrag {
             }) else {
                 return;
             };
-            let landed = match carried.filter(|carried| carried.tab == held.tab) {
+            let landed = match carried.filter(|carried| carried.row == held.row) {
                 Some(carried) => carried.release(),
                 // Let go before a frame was drawn with the tab carried: the
                 // press hardly moved.
-                None => Some(Landed::Clicked(held.tab)),
+                None => Some(match held.row {
+                    Row::Tab(tab) => Landed::Clicked(tab),
+                    Row::Folder(folder) => Landed::FolderClicked(folder),
+                }),
             };
             let asked = landed.and_then(|landed| place(landed));
             if let Some(intent) = asked {
@@ -1370,6 +1490,10 @@ impl TabDrag {
                 }
                 let_go(window, cx)
             }
+        })
+        .on_drop::<DraggedFolder>({
+            let let_go = let_go.clone();
+            move |_, window, cx| let_go(window, cx)
         })
         .on_mouse_up_out(MouseButton::Left, {
             let kept = self.kept.clone();
@@ -1771,7 +1895,7 @@ mod tests {
 
     fn carried(from: usize, to: usize, strayed: bool) -> Carried {
         Carried {
-            tab: TabId::from_u64(7),
+            row: Row::Tab(TabId::from_u64(7)),
             from,
             to,
             onto: None,
@@ -1821,7 +1945,7 @@ mod tests {
     /// Where the second row lands, its start carried to `along` while it was
     /// last drawn at `last`.
     fn from_second(along: f32, last: usize) -> (usize, Option<usize>) {
-        landing_or_onto(&FOLDERS, 1, along, last)
+        landing_or_onto(&FOLDERS, 1, along, last, &|_| true)
     }
 
     #[test]
@@ -1843,9 +1967,42 @@ mod tests {
     }
 
     #[test]
+    fn a_row_that_takes_none_is_gone_past_at_its_middle() {
+        let landing = |along, last| landing_or_onto(&FOLDERS, 1, along, last, &|_| false);
+        assert_eq!(landing(57., 1), (1, None));
+        assert_eq!(landing(59., 1), (2, None));
+        // And back up over it.
+        assert_eq!(landing(1., 1), (1, None));
+        assert_eq!(landing(-1., 1), (0, None));
+    }
+
+    #[test]
+    fn a_folder_lands_as_a_folder() {
+        let folder = FolderId::from_u64(4);
+        let carried = |from, to, strayed| Carried {
+            row: Row::Folder(folder),
+            ..carried(from, to, strayed)
+        };
+        assert_eq!(
+            carried(2, 4, true).release(),
+            Some(Landed::FolderMoved { folder, to: 4 })
+        );
+        assert_eq!(carried(2, 2, true).release(), None);
+        assert_eq!(
+            carried(2, 2, false).release(),
+            Some(Landed::FolderClicked(folder))
+        );
+        let onto = Carried {
+            onto: Some(5),
+            ..carried(2, 4, true)
+        };
+        assert_eq!(onto.release(), Some(Landed::FolderOnto { folder, row: 5 }));
+    }
+
+    #[test]
     fn a_tab_over_the_middle_of_a_row_above_is_let_go_onto_it() {
         // The fourth row carried up over the middle of the second.
-        let landing = |along, last| landing_or_onto(&FOLDERS, 3, along, last);
+        let landing = |along, last| landing_or_onto(&FOLDERS, 3, along, last, &|_| true);
         assert_eq!(landing(29., 3), (2, Some(1)));
         assert_eq!(landing(18., 3), (1, None));
         assert_eq!(landing(40., 3), (2, None));

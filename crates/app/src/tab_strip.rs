@@ -321,6 +321,7 @@ impl RenderOnce for TabStrip {
             onto: Vec::new(),
             // The tabs of a split move together here.
             splits: Vec::new(),
+            closed_to_folders: Vec::new(),
         };
         let drag = TabDrag::of("strip-drag", &rows, &slots, window, cx);
         link_drop::keep_list(&slots);
@@ -636,7 +637,7 @@ fn strip_tab(
                 close_hovered,
             )))
     };
-    let title = tab.title.clone();
+    let title = tab.told();
     // While a tab is carried nothing tells a title.
     let under_menu = tab.under_menu;
     let hinted = !under_menu && !drag.is_on();

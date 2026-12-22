@@ -15,6 +15,7 @@
 //! count its page told last, faded as its icon is: no page is loaded to
 //! know more.
 
+use crate::row_end::{self, RowButton};
 use crate::shell::{Intent, IntentHandler};
 use crate::site_icons::{self, SiteIcons};
 use browser_core::{
@@ -24,8 +25,8 @@ use browser_core::{
     unread::{self, Unread},
 };
 use fndn::{
-    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Count, CountSize, Icon, IconName, Shape,
-    Spinner,
+    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Count, CountVariant, Icon, IconName,
+    Shape, Spinner,
     motion::{self, Timing, mix},
 };
 use gpui::{
@@ -42,9 +43,6 @@ const ASLEEP: f32 = 0.5;
 const TIDIED_MARK: f32 = 12.;
 /// The dot of something unread.
 const UNREAD_DOT: f32 = 6.;
-/// The box at the end of a row the unread count is in: as wide as a close
-/// button, so the titles end on one line.
-pub const UNREAD_END: f32 = 24.;
 
 #[derive(Clone)]
 pub struct TabFace {
@@ -101,14 +99,6 @@ pub struct TabFace {
     /// favorite alone, of a site that shows it. Its title is then without
     /// it.
     pub unread: Option<Unread>,
-}
-
-/// Something unread, as a row shows it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct UnreadMark {
-    pub unread: Unread,
-    /// Told by pages that sleep: the last they told, faded.
-    pub asleep: bool,
 }
 
 /// Where a tab stands among the tabs of its split, in the list.
@@ -234,28 +224,19 @@ impl TabFace {
         }
     }
 
-    /// What is unread in the tab, as a row shows it.
-    pub fn unread_mark(&self) -> Option<UnreadMark> {
-        self.unread.map(|unread| UnreadMark {
-            unread,
-            asleep: self.asleep,
-        })
+    /// What a tooltip tells of the tab: its title, and what is unread.
+    pub fn told(&self) -> SharedString {
+        match self.unread {
+            Some(unread) => format!("{} · {}", self.title, unread_words(unread)).into(),
+            None => self.title.clone(),
+        }
     }
 
     /// The dot of something unread over the top right corner of the tab's
     /// icon, where the icon is all that shows of the tab: `shown` as far as
     /// it is. It goes in a box of [`SITE_ICON`] the icon is in.
     pub fn unread_corner(&self, shown: f32, cx: &App) -> Option<AnyElement> {
-        let mark = self.unread_mark().filter(|_| shown > 0.)?;
-        Some(
-            div()
-                .absolute()
-                .top(px(-2.))
-                .right(px(-2.))
-                .opacity(shown * resting(mark.asleep))
-                .child(unread_dot(cx))
-                .into_any_element(),
-        )
+        self.unread.and_then(|_| corner_dot(shown, cx))
     }
 
     /// The small sparkle after the name of a tab Claude named from its long
@@ -273,7 +254,7 @@ impl TabFace {
     /// The button that mutes the tab or lets it be heard, while its page
     /// sounds or it is muted: a speaker, struck through when muted. Its
     /// glyph changes at once, as the sound does.
-    pub fn sound_button(&self, on_intent: IntentHandler) -> Option<Button> {
+    pub fn sound_button(&self, on_intent: IntentHandler) -> Option<RowButton> {
         let sound = self.sound?;
         let id = self.id;
         let (icon, label) = match sound {
@@ -281,20 +262,10 @@ impl TabFace {
             Sound::Muted => (IconName::SpeakerSlash, "Unmute tab"),
         };
         Some(
-            Button::new(self.key("tab-sound"))
-                // The row has the keys, not its buttons.
-                .tab_stop(false)
-                .icon(icon)
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Xs)
-                .shape(Shape::Rounded)
-                .muted()
-                .tooltip(label, None::<SharedString>)
-                .on_click(move |_, window, cx| {
-                    // The row under the button would take the click as its own.
-                    cx.stop_propagation();
-                    on_intent(Intent::ToggleMuted(id), window, cx);
-                }),
+            RowButton::new(self.key("tab-sound"), icon, move |window, cx| {
+                on_intent(Intent::ToggleMuted(id), window, cx);
+            })
+            .tooltip(label),
         )
     }
 
@@ -379,8 +350,8 @@ impl TabFace {
     }
 }
 
-/// How opaque what stands for a tab is, its icon and what is unread in it:
-/// faded while it sleeps.
+/// How opaque the icon of a tab is: faded while it sleeps. What is unread
+/// in it is not: it still waits.
 pub fn resting(asleep: bool) -> f32 {
     if asleep { ASLEEP } else { 1. }
 }
@@ -395,23 +366,51 @@ pub fn unread_dot(cx: &App) -> Div {
         .bg(cx.theme().colors().accent)
 }
 
-/// What is unread at the end of a row, in a box as wide as a close button:
-/// the count, fndn's as its sidebar's rows have one, or the dot of
-/// something new with no number.
-pub fn unread_end(mark: UnreadMark, cx: &App) -> Div {
-    let shown = match mark.unread.badge() {
-        Some(count) => Count::new(count).size(CountSize::Sm).into_any_element(),
+/// The dot of something unread over the top right corner of an icon, `shown`
+/// as far as it is, in a box of the icon's size.
+pub fn corner_dot(shown: f32, cx: &App) -> Option<AnyElement> {
+    (shown > 0.).then(|| {
+        div()
+            .absolute()
+            .top(px(-2.))
+            .right(px(-2.))
+            .opacity(shown)
+            .child(unread_dot(cx))
+            .into_any_element()
+    })
+}
+
+/// What is unread, as every place that has the room marks it: the count in
+/// the accent, or the dot of something new with no number.
+pub fn unread_mark(unread: Unread, cx: &App) -> AnyElement {
+    match unread.badge() {
+        Some(count) => Count::new(count)
+            .variant(CountVariant::Solid)
+            .into_any_element(),
         None => unread_dot(cx).into_any_element(),
-    };
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .min_w(px(UNREAD_END))
-        .h(px(UNREAD_END))
-        .opacity(resting(mark.asleep))
-        .child(shown)
+    }
+}
+
+/// What is unread at the end of a row, in the box of its end (`row_end`),
+/// which a long count widens towards the title.
+pub fn unread_end(unread: Unread, cx: &App) -> Div {
+    // What a count of one figure leaves on each side of it in the box.
+    const SIDE: f32 = 2.;
+    row_end::boxed()
+        .w_auto()
+        .min_w(px(row_end::SIZE))
+        .px(px(SIDE))
+        .child(unread_mark(unread, cx))
+}
+
+/// What is unread, in words: "3 unread".
+pub fn unread_words(unread: Unread) -> String {
+    match unread {
+        Unread::Count { count, more } => {
+            format!("{count}{} unread", if more { "+" } else { "" })
+        }
+        Unread::New => "something new".into(),
+    }
 }
 
 /// How much of the accent washes a tab picked with others: the wash of
@@ -481,6 +480,16 @@ mod tests {
         let other = tabs.iter().find(|face| !face.pinned).expect("another tab");
         assert_eq!(other.unread, None);
         assert_eq!(other.title.as_ref(), "(3) Inbox");
+    }
+
+    #[test]
+    fn a_tooltip_says_what_the_count_counts() {
+        let sites = SiteSettings::default();
+        let told = |title| faces_of(title, &sites).1[0].told();
+        assert_eq!(told("(3) Inbox").as_ref(), "Inbox · 3 unread");
+        assert_eq!(told("(20+) Inbox").as_ref(), "Inbox · 20+ unread");
+        assert_eq!(told("• Inbox").as_ref(), "Inbox · something new");
+        assert_eq!(told("Inbox").as_ref(), "Inbox");
     }
 
     #[test]

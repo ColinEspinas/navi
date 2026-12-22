@@ -45,6 +45,7 @@ use crate::{
     media_row::{self, MediaRow},
     mod_view::ModViews,
     navigation::{self, NavButtons, shortcut},
+    row_end::{self, RowButton},
     shell::{Intent, IntentHandler},
     sidebar_folders::{self, Item, Onto, Outline},
     sidebar_live::{self, LiveFace},
@@ -59,8 +60,7 @@ use crate::{
 };
 use browser_core::{Command, Keymap, TabId, settings::Side};
 use fndn::{
-    ActiveTheme as _, Button, ButtonSize, ButtonVariant, Elevated as _, GlideList, Icon, IconName,
-    Kbd, Shape, TextField, Tooltip, elevation,
+    ActiveTheme as _, Elevated as _, GlideList, Icon, IconName, Kbd, TextField, Tooltip, elevation,
     motion::{self, Present, Timing, faded, mix},
     tokens,
 };
@@ -71,7 +71,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Axis, ClickEvent, ElementId, EmptyView, Entity, FocusHandle,
     FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels,
     Point, RenderOnce, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Window, anchored, div, point, prelude::FluentBuilder as _, px,
+    Styled, Window, anchored, div, point, prelude::FluentBuilder as _, px,
 };
 
 /// The widths of the sidebar: open as it comes, the least and the most the
@@ -97,13 +97,11 @@ pub(crate) const ROW_RADIUS: f32 = tokens::RADIUS_CHIP;
 pub(crate) const ROW_INSET: f32 = 8.;
 const GLYPH_BOX: f32 = 20.;
 pub(crate) const GLYPH: f32 = 16.;
-/// The close button of a tab's row: the smallest of fndn's buttons.
-const CLOSE: f32 = 24.;
 /// The room between the icon, the title and the buttons of a row.
 pub(crate) const ITEM_GAP: f32 = 6.;
-/// The pin of a pinned tab's row, which stands where a close button would:
-/// as large as that button's glyph.
-const PIN: f32 = 14.;
+/// The name of the lists of rows the highlight glides between: the live
+/// folders and the tabs.
+pub(crate) const GLIDE: &str = "sidebar";
 /// From the start of one row of the list to the start of the next.
 const PITCH: f32 = ROW_HEIGHT + ROW_GAP;
 /// What puts the fold button in the middle of the rail.
@@ -229,11 +227,8 @@ struct Kept {
     /// The rows showed, the frame before, what letting the carried tab go
     /// would make.
     previewed: bool,
-    /// The row the pointer is on, and the first and last rows of the
-    /// folder it showed as a card last, for the card to keep its corners
-    /// while it fades.
+    /// The row the pointer is on.
     pointed: Option<Row>,
-    carded: Option<(Row, Row)>,
 }
 
 /// An edge of the list of tabs: where the active tab went when it was
@@ -245,6 +240,9 @@ enum Edge {
     Bottom,
 }
 
+/// [`Fold::inset`], in the rail.
+const FILL_INSET: f32 = 2.;
+
 /// How far the sidebar is between rail and open, as its parts follow it.
 #[derive(Clone, Copy)]
 pub(crate) struct Fold {
@@ -254,6 +252,9 @@ pub(crate) struct Fold {
     copy: f32,
     /// How wide the sidebar is once open.
     open_width: f32,
+    /// How far the row drawn is the first of a folder's card, and the last:
+    /// see [`Fold::in_card`].
+    ends: [f32; 2],
 }
 
 impl Fold {
@@ -262,6 +263,7 @@ impl Fold {
         openness: 1.,
         copy: 1.,
         open_width: WIDTH,
+        ends: [0.; 2],
     };
 
     /// How far it is open: 0 is the rail, 1 is open.
@@ -277,6 +279,26 @@ impl Fold {
     /// How far a text has drifted towards its glyph.
     pub(crate) fn drift(self) -> f32 {
         tokens::MOTION_ENTER_SHIFT * (1. - self.openness)
+    }
+
+    /// The same for a row of a folder's card, as far as it is its first and
+    /// its last: `ends` are from 0 to 1.
+    pub(crate) fn in_card(self, ends: [f32; 2]) -> Self {
+        Self { ends, ..self }
+    }
+
+    /// How far inside the row drawn its fill stands, from its top and from
+    /// its bottom: at the ends of a card, inside the card. Any other row is
+    /// filled whole, as close to the next as when the sidebar is open.
+    pub(crate) fn fill_insets(self) -> [f32; 2] {
+        self.ends.map(|end| end * self.inset())
+    }
+
+    /// How far inside its rows a folder's card stands, from the top of the
+    /// first and the bottom of the last. In the rail the cards stand apart;
+    /// the rows, which take the pointer, stay as they are.
+    pub(crate) fn inset(self) -> f32 {
+        FILL_INSET * (1. - self.openness)
     }
 
     /// How wide the sidebar is at this point of its folding.
@@ -544,6 +566,7 @@ impl RenderOnce for Sidebar {
             openness: motion::follow("sidebar-openness", open, Timing::MOVE, window, cx),
             copy: motion::follow("sidebar-copy", open, Timing::BASE, window, cx),
             open_width: width,
+            ends: [0.; 2],
         };
         // What the sidebar holds is as wide as the open sidebar's inside.
         let inside = width - 2. * PADDING;
@@ -612,15 +635,16 @@ impl RenderOnce for Sidebar {
                 .child(field.folding(fold.copy, fold.drift()))
         });
 
-        let new_tab_row = row(
+        let clear = faded(colors.hover, 0.);
+        let new_tab_row = row_on(
             "new-tab",
+            Some(row_fill(clear, Some(colors.hover_2), None, fold)),
             Icon::new(IconName::Plus).size(px(GLYPH)),
             "New tab".into(),
             fold,
         )
         .font_weight(FontWeight::MEDIUM)
         .text_color(colors.ink_2)
-        .active(|row| row.bg(colors.hover_2))
         .when_some(new_tab.filter(|_| fold.copy > 0.), |row, keys| {
             row.child(
                 div()
@@ -631,14 +655,19 @@ impl RenderOnce for Sidebar {
                     .child(Kbd::new(keys)),
             )
         })
-        .when(new_tab_keyed, |row| {
-            row.child(crate::sidebar_keys::ring(ROW_RADIUS, cx))
-        })
+        .when(new_tab_keyed, |row| row.child(row_ring(fold, cx)))
         .on_click(run(Command::NewTab));
 
         // Every pinned tab of the space, those a closed folder holds too.
         let pinned_tabs = tabs.iter().filter(|tab| tab.pinned).count();
         let under_menu = tabs.iter().any(|tab| tab.under_menu);
+        // Carried, a folder is a row alone: what it holds goes with it, and
+        // is back in it once it is let go.
+        let carried_folder = tab_drag::carried_folder(window, cx);
+        let outline = match carried_folder {
+            Some(folder) => outline.map(|outline| outline.carrying(folder)),
+            None => outline,
+        };
         let items = sidebar_folders::items(tabs, outline.as_ref(), under_menu);
         // The order the rows are in, which a drag changes only when its tab
         // is let go, and that of the tabs among them.
@@ -659,6 +688,18 @@ impl RenderOnce for Sidebar {
             item.tab()
                 .map_or((None, false), |face| (face.split, face.split_room))
         }));
+        let closed_to_folders = {
+            let rows: Vec<Row> = rows_in_order[pinned_rows..].to_vec();
+            let depths: Vec<usize> = items[pinned_rows..].iter().map(Item::depth).collect();
+            sidebar_folders::regions(&rows, &depths)
+                .into_iter()
+                .map(|(first, last, _)| SplitRows {
+                    first: pinned_rows + first,
+                    count: last - first + 1,
+                    room: false,
+                })
+                .collect()
+        };
         // Each space has its own list: going to another changes all of it.
         // Two fingers swiped sideways move it to the space beside, and
         // whatever else goes to a space, a mark clicked, a key or a menu,
@@ -693,9 +734,11 @@ impl RenderOnce for Sidebar {
         // A tab let go onto another lands where the rows showed it would:
         // what that makes is there at once, in the place of what showed it.
         let carrying_now = tab_drag::in_progress(window, cx);
-        let carrying = window.use_keyed_state(keyed("sidebar-carrying"), cx, |_, _| false);
-        let let_go = *carrying.read(cx) && !carrying_now;
-        carrying.update(cx, |carrying, _| *carrying = carrying_now);
+        let carrying = window.use_keyed_state(keyed("sidebar-carrying"), cx, |_, _| (false, None));
+        // What a folder let go holds comes back as when it opens.
+        let (was_carrying, was_folder) = *carrying.read(cx);
+        let let_go = was_carrying && !carrying_now && was_folder.is_none();
+        carrying.update(cx, |carrying, _| *carrying = (carrying_now, carried_folder));
         let arriving = Timing::REVEAL.unless(let_go);
         // A folder that opens reveals what it holds, and one that closes
         // folds it away, as tabs that open and close come and go.
@@ -727,8 +770,11 @@ impl RenderOnce for Sidebar {
         // as if they chose it again.
         let (chosen, returning, revealing, scroll, pill_edge) = {
             let kept = kept.read(cx);
-            let another = kept.active != active;
-            let moved = active.is_some_and(|tab| moved(&kept.order, &order, tab));
+            // The active tab may be out of the list with a folder carried:
+            // the list stays where it is, then and once it is back.
+            let another = carried_folder.is_none() && kept.active != active;
+            let moved = carried_folder.is_none()
+                && active.is_some_and(|tab| moved(&kept.order, &order, tab));
             let room = f32::from(kept.scroll.bounds().size.height);
             (
                 another && kept.active.is_some(),
@@ -759,6 +805,7 @@ impl RenderOnce for Sidebar {
             // A tab let go among the rows of a split goes in it, and one
             // of a split let go out of them leaves it.
             splits,
+            closed_to_folders,
         };
         let drag = TabDrag::of("sidebar-drag", &rows_in_order, &slots, window, cx);
         link_drop::keep_list(&slots);
@@ -799,9 +846,13 @@ impl RenderOnce for Sidebar {
         // after it; or the folder it joins, its place at its end. The words
         // that said so stood under the carried tab, where they could not be
         // read.
-        let carried_at = tabs
-            .iter()
-            .position(|row| !row.leaving && row.item.tab().is_some_and(|tab| drag.carries(tab.id)));
+        let carried_at = tabs.iter().position(|row| {
+            !row.leaving
+                && match row.item.row() {
+                    Row::Tab(tab) => drag.carries(tab),
+                    Row::Folder(folder) => drag.carries_folder(folder),
+                }
+        });
         // Passing over rows, only the row a tab would be let go onto is
         // washed, and nothing moves: the preview opens once the pointer has
         // rested on that row's middle for a moment.
@@ -832,8 +883,9 @@ impl RenderOnce for Sidebar {
         cx.set_global(Previewing(preview.is_some()));
         if let (Some(plan), Some(carried_at)) = (preview, carried_at) {
             let mut carried = tabs.remove(carried_at);
-            if let Item::Tab { depth, .. } = &mut carried.item {
-                *depth = plan.depth;
+            match &mut carried.item {
+                Item::Tab { depth, .. } | Item::Ghost { depth, .. } => *depth = plan.depth,
+                Item::Folder(folder) => folder.depth = plan.depth,
             }
             for row in &mut tabs {
                 if Some(row.item.row()) == plan.deeper
@@ -955,14 +1007,43 @@ impl RenderOnce for Sidebar {
         let depths: Vec<usize> = places.iter().map(|(_, place)| place.depth).collect();
         let regions = sidebar_folders::regions(&row_keys, &depths);
         let pointed = kept.read(cx).pointed;
+        // While something is carried over the rows, no folder is shown.
+        let hovers = !drag.is_on() && links_over.is_none();
         let card_region = pointed
-            .filter(|_| !drag.is_on() && links_over.is_none())
+            .filter(|_| hovers)
             .and_then(|row| row_keys.iter().position(|each| *each == row))
             .and_then(|at| sidebar_folders::innermost(&regions, at));
-        let carded = card_region
-            .map(|(first, last)| (row_keys[first], row_keys[last]))
-            .or_else(|| kept.read(cx).carded);
-        let card_fill = cx.theme().colors().inset;
+        // The folders shown as cards, each by its first row and its last:
+        // those of the rail, and the one under the pointer with what it
+        // lists. Each fades by itself, one out as the next comes in. A
+        // folder that lists nothing is a row as another under the pointer.
+        let cards: Vec<(Row, Row, f32)> = regions
+            .iter()
+            .map(|(first, last, depth)| {
+                let (row, end) = (row_keys[*first], row_keys[*last]);
+                let key = match row {
+                    Row::Folder(folder) => folder.as_u64(),
+                    Row::Tab(tab) => tab.as_u64(),
+                };
+                let hovered = first < last && card_region == Some((*first, *last));
+                let shown = motion::follow(
+                    ElementId::NamedInteger("folder-card-shown".into(), key),
+                    if hovered { 1. } else { 0. },
+                    Timing::BASE,
+                    window,
+                    cx,
+                ) * fold.copy();
+                let rail = if *depth == 0 { 1. - fold.copy() } else { 0. };
+                (row, end, shown.max(rail))
+            })
+            .collect();
+        // The rows at the ends of the cards of the rail.
+        let shares: Vec<f32> = drawn.iter().map(|(_, presence)| *presence).collect();
+        let mut card_ends = vec![[0.; 2]; tabs.len()];
+        for (first, last, _) in regions.iter().filter(|(.., depth)| *depth == 0) {
+            let ends = sidebar_folders::card_ends(&shares[*first..=*last]);
+            card_ends[*first..=*last].copy_from_slice(&ends);
+        }
         // Where the rows end, the one that opens a tab among them: the
         // sidebar's menu is asked for past it.
         let rows_end = tops
@@ -999,8 +1080,10 @@ impl RenderOnce for Sidebar {
         let scrolled = motion::follow("sidebar-scroll", showing, glide, window, cx);
         scroll.set_offset(point(px(0.), px(-scrolled)));
         kept.update(cx, |kept, _| {
-            kept.active = active;
-            kept.order = order;
+            if carried_folder.is_none() {
+                kept.active = active;
+                kept.order = order;
+            }
             kept.room = room;
             kept.revealing = revealing && (room <= 0. || scrolled != showing || !settled);
             kept.returning = false;
@@ -1079,6 +1162,7 @@ impl RenderOnce for Sidebar {
 
         let leaving_rows: Vec<bool> = tabs.iter().map(|row| row.leaving).collect();
         let mut list = GlideList::new("tab-list", px(ROW_HEIGHT))
+            .joined(GLIDE)
             .gap(px(ROW_GAP))
             .radius(px(ROW_RADIUS));
         for (row, (item, top)) in tabs.into_iter().zip(tops).enumerate() {
@@ -1093,6 +1177,7 @@ impl RenderOnce for Sidebar {
                 }
             };
             let slot = key("tab-slot");
+            let fold = fold.in_card(card_ends[row]);
             let presence = item.presence;
             // How far from its place the row is, while a drag has the rows
             // travel to theirs, or while they travel to another folder.
@@ -1156,6 +1241,7 @@ impl RenderOnce for Sidebar {
                 }
             };
             let zone = key("tab-card-zone");
+            let landing = key("tab-landing");
             let Present {
                 item,
                 presence: shown,
@@ -1168,7 +1254,11 @@ impl RenderOnce for Sidebar {
                 // letting it go makes, as a row of it: see `preview`.
                 Item::Tab { face, .. } if drag.carries(face.id) && preview.is_none() => {
                     let end = drag.split_end(Row::Tab(face.id), None);
-                    in_split(landing_place(face.key("tab-landing"), cx), end, cx).into_any_element()
+                    let place = landing_place(face.key("tab-landing"), end, fold, cx);
+                    in_split(place, end, fold, cx).into_any_element()
+                }
+                Item::Folder(folder) if drag.carries_folder(folder.id) && preview.is_none() => {
+                    landing_place(landing, None, fold, cx).into_any_element()
                 }
                 Item::Ghost { pinned, .. } => sidebar_folders::ghost_row(pinned, level, fold, cx),
                 Item::Tab { mut face, .. } => {
@@ -1186,13 +1276,10 @@ impl RenderOnce for Sidebar {
                     let around = Around {
                         onto: is_onto,
                         mates,
+                        // A tab a folder holds is a level further in.
+                        indent: sidebar_folders::indent(level, fold),
                     };
-                    let row = tab_row(tab, around, fold, &drag, on_intent.clone(), window, cx);
-                    // A tab a folder holds is a level further in.
-                    div()
-                        .pl(px(sidebar_folders::indent(level, fold)))
-                        .child(row)
-                        .into_any_element()
+                    tab_row(tab, around, fold, &drag, on_intent.clone(), window, cx)
                 }
                 Item::Folder(folder) => {
                     let folder = Present {
@@ -1202,9 +1289,12 @@ impl RenderOnce for Sidebar {
                     };
                     sidebar_folders::folder_row(
                         folder,
-                        level,
+                        sidebar_folders::Around {
+                            level,
+                            onto: is_onto,
+                            drag: &drag,
+                        },
                         fold,
-                        is_onto,
                         on_intent.clone(),
                         window,
                         cx,
@@ -1214,16 +1304,19 @@ impl RenderOnce for Sidebar {
             // A row travelling to another folder passes over others: it is
             // filled as the sidebar is, for its title to cover theirs.
             let row = div()
-                .id(zone)
                 .relative()
                 .top(px(offset))
-                .on_hover(point)
                 .when(along.abs() > 0.5, |row| {
                     row.rounded(px(ROW_RADIUS)).bg(crate::material::canvas(cx))
                 })
                 .when(fades_in < 1., |row| row.opacity(fades_in))
                 .child(row);
-            list = list.row_present(slot, row, presence);
+            // The gap under a row is the row's for the pointer, as it is for
+            // the highlight: from row to row, a card stays.
+            let row = div().id(zone).h_full().on_hover(point).child(row);
+            list = list
+                .row_present(slot, row, presence)
+                .highlight_within(fold.fill_insets().map(px));
         }
         // The cards of folders, each one shape behind the rows, so that no
         // two layers of a fill add up where rows meet or pass each other:
@@ -1251,33 +1344,28 @@ impl RenderOnce for Sidebar {
             window,
             cx,
         );
-        let card_shown = motion::follow(
-            keyed("sidebar-card"),
-            if card_region.is_some() { 1. } else { 0. },
-            Timing::FAST,
-            window,
-            cx,
-        ) * fold.copy();
-        let mut layers: Vec<AnyElement> = regions
+        let mut layers: Vec<AnyElement> = cards
             .iter()
-            .filter(|(.., depth)| *depth == 0)
-            .filter_map(|(first, last, _)| span((row_keys[*first], row_keys[*last])))
-            .filter_map(|(top, bottom)| {
-                sidebar_folders::card_layer(card_fill, 1. - fold.copy(), top, bottom)
+            .filter_map(|&(first, last, shown)| {
+                let (top, bottom) = span((first, last))?;
+                let inset = fold.inset();
+                sidebar_folders::folder_card(shown, top + inset, bottom - inset, cx)
             })
             .collect();
-        layers.extend(carded.and_then(span).and_then(|(top, bottom)| {
-            sidebar_folders::card_layer(card_fill, card_shown, top, bottom)
-        }));
         layers.extend(washed.and_then(span).and_then(|(top, bottom)| {
-            sidebar_folders::card_layer(sidebar_folders::wash_fill(cx), wash_shown, top, bottom)
+            let inset = fold.inset();
+            sidebar_folders::card_layer(
+                sidebar_folders::wash_fill(cx),
+                wash_shown,
+                top + inset,
+                bottom - inset,
+            )
         }));
         // Kept once the tab has left it, for its wash to fade with its
         // corners: a wash that has faded draws nothing.
         kept.update(cx, |kept, _| {
             kept.previewed = preview.is_some();
             kept.washed = washed;
-            kept.carded = carded;
             kept.places = places
                 .into_iter()
                 .zip(&leaving_rows)
@@ -1324,6 +1412,9 @@ impl RenderOnce for Sidebar {
                 // under the edges rather than at a line within.
                 .mx(px(-PADDING))
                 .px(px(PADDING))
+                // And to past the edge of a folder's card at its ends.
+                .my(px(-sidebar_folders::CARD_EDGE))
+                .py(px(sidebar_folders::CARD_EDGE))
                 .overflow_y_scroll()
                 .track_scroll(&scroll)
                 .relative()
@@ -1369,8 +1460,15 @@ impl RenderOnce for Sidebar {
             cx,
         );
 
-        let mut live_folders =
-            sidebar_live::list(live_folders, fold, on_intent.clone(), window, cx);
+        let mut live_folders = sidebar_live::list(
+            live_folders,
+            fold,
+            hovers,
+            pinned_rows > 0,
+            on_intent.clone(),
+            window,
+            cx,
+        );
 
         // Each part where the layout places it, once.
         let mut tools = Some(tools.into_any_element());
@@ -1811,18 +1909,11 @@ fn groups(pinned: usize, others: usize) -> Vec<Group> {
 /// The pin of a pinned tab's row, in the room a close button takes: the
 /// titles of all the rows end on one line.
 fn pin(opacity: f32, cx: &App) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(CLOSE))
-        .opacity(opacity)
-        .child(
-            Icon::new(IconName::PushPin)
-                .size(px(PIN))
-                .color(cx.theme().colors().ink_3),
-        )
+    row_end::boxed().opacity(opacity).child(
+        Icon::new(IconName::PushPin)
+            .size(px(row_end::GLYPH))
+            .color(cx.theme().colors().ink_3),
+    )
 }
 
 /// A row of the sidebar: a glyph that stays where it is, and a text that
@@ -1834,8 +1925,71 @@ pub(crate) fn row(
     text: SharedString,
     fold: Fold,
 ) -> Stateful<gpui::Div> {
+    row_on(id, None, glyph, text, fold)
+}
+
+/// `row`, a level or more into folders: what it shows is `indent` further
+/// in, and its fill is as wide as that of any row, as the highlight is.
+pub(crate) fn indented<T: Styled>(row: T, indent: f32) -> T {
+    row.pl(px(ROW_INSET + indent))
+}
+
+/// The group a row is, for its fill to follow a press on it.
+const ROW_GROUP: &str = "sidebar-row";
+
+/// What fills a row, its first child in [`row_on`]: `rest`, or `pressed`
+/// while the row is. It is a layer of its own, for the rail to have it
+/// smaller than the row at the ends of a card (see [`Fold::fill_insets`]). In a split it meets the
+/// fills of the rows next to it.
+pub(crate) fn row_fill(
+    rest: gpui::Rgba,
+    pressed: Option<gpui::Rgba>,
+    end: Option<SplitEnd>,
+    fold: Fold,
+) -> AnyElement {
+    in_row(div().id("row-fill"), end, fold)
+        .bg(rest)
+        .when_some(pressed, |fill, pressed| {
+            fill.group_active(ROW_GROUP, move |fill| fill.bg(pressed))
+        })
+        .into_any_element()
+}
+
+/// Puts `layer` where the fill of a row is, with its corners.
+fn in_row<T: Styled>(layer: T, end: Option<SplitEnd>, fold: Fold) -> T {
+    let [top, bottom] = fold.fill_insets();
+    let inset = |outer: bool, inset: f32| px(if outer { inset } else { 0. });
+    let corner = |outer: bool| px(if outer { ROW_RADIUS } else { 0. });
+    let first = matches!(end, None | Some(SplitEnd::First));
+    let last = matches!(end, None | Some(SplitEnd::Last));
+    layer
+        .absolute()
+        .left_0()
+        .right_0()
+        .top(inset(first, top))
+        .bottom(inset(last, bottom))
+        .rounded_t(corner(first))
+        .rounded_b(corner(last))
+}
+
+/// The ring of a row that has the keys, around its fill.
+pub(crate) fn row_ring(fold: Fold, cx: &App) -> impl IntoElement + use<> {
+    in_row(div(), None, fold).child(crate::sidebar_keys::ring(ROW_RADIUS, cx))
+}
+
+/// A [`row`] with `fill` behind what it shows: see [`row_fill`].
+pub(crate) fn row_on(
+    id: impl Into<ElementId>,
+    fill: Option<AnyElement>,
+    glyph: impl IntoElement,
+    text: SharedString,
+    fold: Fold,
+) -> Stateful<gpui::Div> {
     div()
         .id(id)
+        .group(ROW_GROUP)
+        .relative()
+        .children(fill)
         .flex()
         .items_center()
         .h(px(ROW_HEIGHT))
@@ -1871,27 +2025,23 @@ pub(crate) fn row(
 /// The row of a tab of a split, at `end` of it: the rows of a split are
 /// drawn as one, a hairline around them all and no corner between them.
 /// Each but the last reaches over the gap under it, to the next.
-fn in_split(row: Stateful<gpui::Div>, end: Option<SplitEnd>, cx: &App) -> Stateful<gpui::Div> {
+fn in_split(
+    row: Stateful<gpui::Div>,
+    end: Option<SplitEnd>,
+    fold: Fold,
+    cx: &App,
+) -> Stateful<gpui::Div> {
     let Some(end) = end else {
         return row;
     };
-    let radius = px(ROW_RADIUS);
-    let outline = div()
-        .absolute()
-        .inset_0()
+    let outline = in_row(div(), Some(end), fold)
         .border_color(cx.theme().colors().line)
         .border_l_1()
         .border_r_1();
     let (row, outline) = match end {
-        SplitEnd::First => (
-            row.rounded_b(px(0.)),
-            outline.border_t_1().rounded_t(radius),
-        ),
+        SplitEnd::First => (row.rounded_b(px(0.)), outline.border_t_1()),
         SplitEnd::Middle => (row.rounded(px(0.)), outline),
-        SplitEnd::Last => (
-            row.rounded_t(px(0.)),
-            outline.border_b_1().rounded_b(radius),
-        ),
+        SplitEnd::Last => (row.rounded_t(px(0.)), outline.border_b_1()),
     };
     let row = match end {
         SplitEnd::Last => row,
@@ -1934,18 +2084,6 @@ fn carried(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let colors = cx.theme().colors();
-    let shadows = cx.theme().shadows();
-    // While the rows show it in what letting it go makes, it fades: its row
-    // there is where it is.
-    let previewing = cx.try_global::<Previewing>().is_some_and(|shown| shown.0);
-    let shown = motion::follow(
-        "tab-carried-shown",
-        if previewing { 0. } else { 1. },
-        Timing::FAST,
-        window,
-        cx,
-    );
     let whole = mates.filter(|mates| mates.len() > 1 && window.modifiers().alt);
     let rows: Vec<AnyElement> = match whole {
         Some(mates) => mates
@@ -1957,7 +2095,7 @@ fn carried(
                     mate.title.clone(),
                     fold,
                 );
-                in_split(row, mate.split, cx).into_any_element()
+                in_split(row, mate.split, Fold::OPEN, cx).into_any_element()
             })
             .collect(),
         None => vec![
@@ -1972,6 +2110,29 @@ fn carried(
             .into_any_element(),
         ],
     };
+    lifted(rows, fold, window, cx)
+}
+
+/// `rows` as they are carried under the pointer: lifted off the sidebar, as
+/// wide as the rows of the list.
+pub(crate) fn lifted(
+    rows: Vec<AnyElement>,
+    fold: Fold,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let colors = cx.theme().colors();
+    let shadows = cx.theme().shadows();
+    // While the rows show it in what letting it go makes, it fades: its row
+    // there is where it is.
+    let previewing = cx.try_global::<Previewing>().is_some_and(|shown| shown.0);
+    let shown = motion::follow(
+        "tab-carried-shown",
+        if previewing { 0. } else { 1. },
+        Timing::FAST,
+        window,
+        cx,
+    );
     div()
         .opacity(shown)
         // As wide as the rows of the list.
@@ -1990,13 +2151,18 @@ fn carried(
 
 /// The place a carried tab would land at, kept empty for it: the fill of the
 /// current item, with no tab on it.
-fn landing_place(id: ElementId, cx: &App) -> Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .relative()
-        .h(px(ROW_HEIGHT))
-        .rounded(px(ROW_RADIUS))
-        .bg(cx.theme().colors().hover_2)
+fn landing_place(
+    id: ElementId,
+    end: Option<SplitEnd>,
+    fold: Fold,
+    cx: &App,
+) -> Stateful<gpui::Div> {
+    div().id(id).relative().h(px(ROW_HEIGHT)).child(row_fill(
+        cx.theme().colors().hover_2,
+        None,
+        end,
+        fold,
+    ))
 }
 
 /// Whether the rows show, this frame, what letting the carried tab go
@@ -2038,6 +2204,8 @@ struct Around {
     onto: Onto,
     /// The tabs of its split, itself among them, when it is in one.
     mates: Option<Rc<Vec<TabFace>>>,
+    /// How far in it is, in the folders that hold it.
+    indent: f32,
 }
 
 fn tab_row(
@@ -2053,7 +2221,11 @@ fn tab_row(
     let Present {
         item: tab, leaving, ..
     } = tab;
-    let Around { onto, mates } = around;
+    let Around {
+        onto,
+        mates,
+        indent,
+    } = around;
     let id = tab.id;
 
     // Each state of the row is a colour or an opacity that fades.
@@ -2100,7 +2272,7 @@ fn tab_row(
     // Named, the row is the field its name is changed in, as a folder's
     // row is.
     if let Some(field) = tab.renaming.clone().filter(|_| fold.copy > 0. && !leaving) {
-        return naming_row(&tab, leading, field, fold, on_intent, cx);
+        return naming_row(&tab, leading, field, indent, fold, on_intent, cx);
     }
 
     let pinned = tab.pinned;
@@ -2111,23 +2283,13 @@ fn tab_row(
     let close_asks = on_intent.clone();
     let close = move || {
         let on_intent = close_asks.clone();
-        Button::new(close_key.clone())
-            // The row has the keys: Delete closes its tab.
-            .tab_stop(false)
-            .icon(IconName::X)
-            .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::Xs)
-            .shape(Shape::Rounded)
-            .muted()
-            // A pinned tab's is no close button: it says what it does.
-            .when(pinned, |button| {
-                button.tooltip("Back to pinned page", None::<SharedString>)
-            })
-            .on_click(move |_, window, cx| {
-                // The row under the button would take the click as its own.
-                cx.stop_propagation();
-                on_intent(Intent::Close(id), window, cx);
-            })
+        // The row has the keys: Delete closes its tab.
+        RowButton::new(close_key.clone(), IconName::X, move |window, cx| {
+            on_intent(Intent::Close(id), window, cx);
+        })
+        .reach(1.)
+        // A pinned tab's is no close button: it says what it does.
+        .when(pinned, |button| button.tooltip("Back to pinned page"))
     };
     // While the page sounds, or the tab is muted, a button says so and
     // mutes it or lets it be heard.
@@ -2139,7 +2301,8 @@ fn tab_row(
     // button would, and steps aside as the close button comes. Without one,
     // the place stays, so the title does not move under the pointer.
     let close_folds = sound.is_some();
-    let title = tab.title.clone();
+    let title = tab.told();
+    let unread = if tab.unread.is_some() { 1. } else { 0. };
     // While a tab is carried nothing tells a title.
     let under_menu = tab.under_menu;
     let hinted = !under_menu && !drag.is_on();
@@ -2149,7 +2312,7 @@ fn tab_row(
     let buttons = if fold.copy > 0. {
         let count = u8::from(closes) + u8::from(sound.is_some());
         if count > 0 {
-            ROW_INSET + f32::from(count) * CLOSE
+            row_end::INSET + f32::from(count) * row_end::SIZE
         } else {
             0.
         }
@@ -2161,40 +2324,47 @@ fn tab_row(
         move |window, cx| carried(&tab, mates.as_deref().map(Vec::as_slice), fold, window, cx)
     });
 
-    row(tab.key("tab"), leading, tab.title.clone(), fold)
-        .font_weight(FontWeight::MEDIUM)
-        .bg(sidebar_folders::onto_fill(
-            TabFace::picked_fill(
-                mix(
-                    faded(colors.hover, beside),
-                    crate::material::chosen(cx),
-                    active,
-                ),
-                picked,
-                cx,
+    let fill = sidebar_folders::onto_fill(
+        TabFace::picked_fill(
+            mix(
+                faded(colors.hover, beside),
+                crate::material::chosen(cx),
+                active,
             ),
-            onto_shown,
+            picked,
             cx,
-        ))
+        ),
+        onto_shown,
+        cx,
+    );
+    // Pressed, the row darkens, as fndn's rows do.
+    let fill = row_fill(fill, Some(colors.hover_2), tab.split, fold);
+    let row = row_on(tab.key("tab"), Some(fill), leading, tab.title.clone(), fold);
+    row_end::ending(indented(row, indent))
+        .font_weight(FontWeight::MEDIUM)
         .text_color(mix(
             colors.ink_2,
             colors.ink,
-            active.max(beside).max(picked),
+            // Unread, its title stands out as a live folder's item does.
+            active.max(beside).max(picked).max(unread),
         ))
         .when(along < 1., |row| row.opacity(along))
-        .map(|row| in_split(row, tab.split, cx))
-        .when(tab.keyed, |row| {
-            row.child(crate::sidebar_keys::ring(ROW_RADIUS, cx))
-        })
+        .map(|row| in_split(row, tab.split, fold, cx))
+        .when(tab.keyed, |row| row.child(row_ring(fold, cx)))
         // A key's command about one tab acts on the tab under the pointer.
         .child(crate::aimed_tab::mark(id))
-        // Pressed, the row darkens, as fndn's rows do.
-        .active(|row| row.bg(colors.hover_2))
         .on_hover(on_hover)
         .children(tab.tidied_mark(fold.copy, cx))
         .children(sidebar_folders::onto_says(onto, onto_shown, fold, cx))
         .children(sidebar_folders::onto_edge(onto_shown, cx))
-        .children(sound.map(|sound| div().flex_none().opacity(fold.copy).child(sound)))
+        .children(sound.map(|sound| {
+            // The last of the row while the close button is folded away.
+            let last = if pinned { 0. } else { 1. - hovered.max(active) };
+            div()
+                .flex_none()
+                .opacity(fold.copy)
+                .child(sound.reach(last))
+        }))
         // A pinned tab's row has a pin where a close button would be, or
         // what its page says is unread. One that has something to put back
         // has the button too, in the pin's place, on the active row and
@@ -2206,10 +2376,10 @@ fn tab_row(
                 div()
                     .relative()
                     .flex_none()
-                    .child(match tab.unread_mark() {
-                        Some(mark) => div()
+                    .child(match tab.unread {
+                        Some(unread) => div()
                             .opacity(resting)
-                            .child(crate::tab_face::unread_end(mark, cx))
+                            .child(crate::tab_face::unread_end(unread, cx))
                             .into_any_element(),
                         None => pin(resting, cx).into_any_element(),
                     })
@@ -2217,8 +2387,8 @@ fn tab_row(
                         place.child(
                             div()
                                 .absolute()
-                                .top_0()
-                                .left_0()
+                                .top(px(-row_end::INSET))
+                                .right_0()
                                 .opacity(button * fold.copy)
                                 .child(close()),
                         )
@@ -2234,7 +2404,8 @@ fn tab_row(
                     .opacity(shown * fold.copy)
                     .when(close_folds, |place| {
                         place
-                            .w(px(CLOSE * shown))
+                            .w(px((row_end::SIZE + row_end::INSET) * shown))
+                            .mr(px(-row_end::INSET * shown))
                             // It stands against the speaker, the row's gap
                             // taken back: two buttons of one kind, side by side.
                             .ml(px(-ITEM_GAP))
@@ -2284,13 +2455,15 @@ fn naming_row(
     tab: &TabFace,
     leading: impl IntoElement,
     field: Entity<TextField>,
+    indent: f32,
     fold: Fold,
     on_intent: IntentHandler,
     cx: &App,
 ) -> AnyElement {
     let colors = cx.theme().colors();
     let away = on_intent.clone();
-    row(tab.key("tab"), leading, SharedString::default(), fold)
+    let row = row(tab.key("tab"), leading, SharedString::default(), fold);
+    indented(row, indent)
         .font_weight(FontWeight::MEDIUM)
         .text_color(colors.ink)
         .bg(colors.surface)
