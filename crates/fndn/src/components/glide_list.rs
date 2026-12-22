@@ -54,6 +54,7 @@ pub struct GlideList {
     row_height: Pixels,
     gap: Pixels,
     radius: Pixels,
+    highlight_inset: Pixels,
     max_height: Option<Pixels>,
     follows: Follows,
     on_point: Option<PointHandler>,
@@ -143,6 +144,7 @@ impl GlideList {
             row_height,
             gap: px(0.),
             radius: px(tokens::RADIUS_CHIP),
+            highlight_inset: px(0.),
             max_height: None,
             follows: Follows::Pointer,
             on_point: None,
@@ -198,6 +200,13 @@ impl GlideList {
         if let Some(row) = self.rows.last_mut() {
             row.unpointed = true;
         }
+        self
+    }
+
+    /// How far inside its row the highlight stands, from the row's top and
+    /// bottom. The row takes the pointer from edge to edge all the same.
+    pub fn highlight_inset(mut self, inset: Pixels) -> Self {
+        self.highlight_inset = inset;
         self
     }
 
@@ -517,8 +526,8 @@ impl RenderOnce for GlideList {
                         .absolute()
                         .left_0()
                         .right_0()
-                        .top(px(layer_top))
-                        .h(self.row_height * layer_height)
+                        .top(px(layer_top) + self.highlight_inset * layer_height)
+                        .h((self.row_height - self.highlight_inset * 2.) * layer_height)
                         .rounded(self.radius)
                         .bg(faded(color, shown)),
                 )

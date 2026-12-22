@@ -31,7 +31,7 @@
 use crate::{
     context_menu, row_end,
     shell::{Intent, IntentHandler},
-    sidebar::{Fold, GLYPH, ROW_RADIUS, row},
+    sidebar::{Fold, GLYPH, ROW_RADIUS, row, row_fill, row_on, row_ring},
     tab_drag::Row,
     tab_face::TabFace,
 };
@@ -710,23 +710,41 @@ pub fn folder_row(
                 .opacity(fold.copy() * (1. - open))
                 .child(crate::tab_face::unread_end(unread, cx))
         });
-    let row = row(key("folder"), glyph, SharedString::default(), fold)
-        .when(pressed_with_row, |row| {
-            row.active(|row| row.bg(colors.hover_2))
-        })
-        .map(|row| match &renaming {
-            Some(field) => row.child(renaming_field(field.clone(), fold)),
-            None => row.child(heading(folder.name.clone(), fold, cx)),
-        })
-        .children(onto_says(onto, shown, fold, cx))
-        .when(folder.keyed && renaming.is_none(), |row| {
-            row.child(crate::sidebar_keys::ring(ROW_RADIUS, cx))
-        })
-        .children(unread)
-        // Renamed with its card open, it keeps its caret.
-        .when(renaming.is_none() || folder.editing, |row| {
-            row_end::ending(row).child(caret_end(turn, fold, cx))
-        });
+    // In the rail, what a closed folder has unread is a dot, as a tab's is.
+    let dot = folder
+        .unread
+        .and_then(|_| crate::tab_face::corner_dot((1. - fold.copy()) * (1. - open), cx));
+    let glyph = match dot {
+        Some(dot) => div()
+            .relative()
+            .size(px(GLYPH))
+            .child(glyph)
+            .child(dot)
+            .into_any_element(),
+        None => glyph,
+    };
+    let pressed = pressed_with_row.then_some(colors.hover_2);
+    let fill = row_fill(faded(colors.hover, 0.), pressed, None, fold);
+    let row = row_on(
+        key("folder"),
+        Some(fill),
+        glyph,
+        SharedString::default(),
+        fold,
+    )
+    .map(|row| match &renaming {
+        Some(field) => row.child(renaming_field(field.clone(), fold)),
+        None => row.child(heading(folder.name.clone(), fold, cx)),
+    })
+    .children(onto_says(onto, shown, fold, cx))
+    .when(folder.keyed && renaming.is_none(), |row| {
+        row.child(row_ring(fold, cx))
+    })
+    .children(unread)
+    // Renamed with its card open, it keeps its caret.
+    .when(renaming.is_none() || folder.editing, |row| {
+        row_end::ending(row).child(caret_end(turn, fold, cx))
+    });
     let row = match renaming {
         // The name is then changed where it stands, the field in its
         // place, as a name is edited in a list of files. Enter keeps the

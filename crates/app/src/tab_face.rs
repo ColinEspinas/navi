@@ -236,16 +236,7 @@ impl TabFace {
     /// icon, where the icon is all that shows of the tab: `shown` as far as
     /// it is. It goes in a box of [`SITE_ICON`] the icon is in.
     pub fn unread_corner(&self, shown: f32, cx: &App) -> Option<AnyElement> {
-        self.unread.filter(|_| shown > 0.)?;
-        Some(
-            div()
-                .absolute()
-                .top(px(-2.))
-                .right(px(-2.))
-                .opacity(shown)
-                .child(unread_dot(cx))
-                .into_any_element(),
-        )
+        self.unread.and_then(|_| corner_dot(shown, cx))
     }
 
     /// The small sparkle after the name of a tab Claude named from its long
@@ -373,6 +364,20 @@ pub fn unread_dot(cx: &App) -> Div {
         .size(px(UNREAD_DOT))
         .rounded_full()
         .bg(cx.theme().colors().accent)
+}
+
+/// The dot of something unread over the top right corner of an icon, `shown`
+/// as far as it is, in a box of the icon's size.
+pub fn corner_dot(shown: f32, cx: &App) -> Option<AnyElement> {
+    (shown > 0.).then(|| {
+        div()
+            .absolute()
+            .top(px(-2.))
+            .right(px(-2.))
+            .opacity(shown)
+            .child(unread_dot(cx))
+            .into_any_element()
+    })
 }
 
 /// What is unread, as every place that has the room marks it: the count in

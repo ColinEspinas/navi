@@ -14,14 +14,14 @@
 use crate::{
     context_menu, row_end,
     shell::{Intent, IntentHandler},
-    sidebar::{Fold, GLIDE, GLYPH, ROW_GAP, ROW_HEIGHT, ROW_RADIUS, row},
-    sidebar_folders::{CARD_EDGE, FolderAbove, caret_end, folder_card, heading, indent},
+    sidebar::{Fold, GLIDE, GLYPH, ROW_GAP, ROW_HEIGHT, ROW_RADIUS, row_fill, row_on, row_ring},
+    sidebar_folders::{CARD_EDGE, caret_end, folder_card, heading, indent},
     site_icons,
 };
 use browser_core::{session::live_folders::LiveFolderId, unread::Unread};
 use fndn::{
     ActiveTheme as _, GlideList, Icon, IconName, Spinner, Tooltip,
-    motion::{self, Present, Timing},
+    motion::{self, Present, Timing, faded},
     tokens,
 };
 use gpui::{
@@ -142,11 +142,14 @@ fn item_number(folder: LiveFolderId, item: &str) -> u64 {
 
 /// The live folders' list, or nothing while the space has none. The folder
 /// under the pointer is shown as a card, if the pointer `hovers`: not while
-/// it carries something.
+/// it carries something. Pinned rows that follow, if it stands
+/// `before_pinned` ones, follow as its own rows do; before other tabs it
+/// stands apart, as the pinned rows would.
 pub fn list(
     folders: Vec<LiveFace>,
     fold: Fold,
     hovers: bool,
+    before_pinned: bool,
     on_intent: IntentHandler,
     window: &mut Window,
     cx: &mut App,
@@ -175,7 +178,8 @@ pub fn list(
     let mut list = GlideList::new("live-list", px(ROW_HEIGHT))
         .joined(GLIDE)
         .gap(px(ROW_GAP))
-        .radius(px(ROW_RADIUS));
+        .radius(px(ROW_RADIUS))
+        .highlight_inset(px(fold.inset()));
 
     let kept = window.use_keyed_state("live-kept", cx, |_, _| Kept::default());
     let pointed = kept
@@ -187,20 +191,11 @@ pub fn list(
     // Where each row starts and ends: one that comes or goes takes its
     // share of a row, and of the gap after it.
     let mut end = 0.;
-    let mut above = FolderAbove::default();
-    let spaces: Vec<f32> = rows
-        .iter()
-        .map(|row| match row.item {
-            LiveRow::Folder(_) => above.folder(row.presence),
-            LiveRow::Item(..) => 0.,
-        })
-        .collect();
     let places: Vec<(f32, f32)> = rows
         .iter()
-        .zip(&spaces)
-        .map(|(row, space)| {
-            let top = end + space;
-            end = top + (ROW_HEIGHT + ROW_GAP) * row.presence;
+        .map(|row| {
+            let top = end;
+            end += (ROW_HEIGHT + ROW_GAP) * row.presence;
             (top, top + ROW_HEIGHT * row.presence)
         })
         .collect();
@@ -224,11 +219,12 @@ pub fn list(
                 cx,
             ) * fold.copy();
             let (top, bottom) = (places[first].0, places[first + held - 1].1);
-            folder_card(shown.max(1. - fold.copy()), top, bottom, cx)
+            let inset = fold.inset();
+            folder_card(shown.max(1. - fold.copy()), top + inset, bottom - inset, cx)
         })
         .collect();
 
-    for (row, space) in rows.into_iter().zip(spaces) {
+    for row in rows {
         let Present {
             item,
             presence,
@@ -268,9 +264,19 @@ pub fn list(
                 });
             })
             .child(element);
-        list = list.space(px(space)).row_present(key, element, presence);
+        list = list.row_present(key, element, presence);
     }
-    let under = tokens::SPACE_2 - CARD_EDGE;
+    let apart = motion::follow(
+        "live-apart",
+        if before_pinned { 0. } else { 1. },
+        Timing::MOVE,
+        window,
+        cx,
+    );
+    // The sidebar's parts are this far from each other: what is not left
+    // between the two lists is taken back.
+    let under = (tokens::SPACE_2 - CARD_EDGE) * apart;
+    let back = tokens::SPACE_2 * (1. - apart);
     let most = (ROW_HEIGHT + ROW_GAP) * MOST_ROWS;
     Some(
         div()
@@ -281,7 +287,7 @@ pub fn list(
             // highlight that glides from one to the other.
             .m(px(-CARD_EDGE))
             .p(px(CARD_EDGE))
-            .mb(px(-under))
+            .mb(px(-under - back))
             .pb(px(under))
             .max_h(px(most + CARD_EDGE + under))
             .overflow_y_scroll()
@@ -368,17 +374,20 @@ fn folder_row(
         unread => format!("{} · {unread} unread", folder.name),
     };
     let under_menu = folder.under_menu;
-    row_end::ending(row(
+    let dot = (folder.unread > 0)
+        .then(|| crate::tab_face::corner_dot((1. - fold.copy()) * (1. - turn), cx))
+        .flatten();
+    let glyph = div().relative().size(px(GLYPH)).child(glyph).children(dot);
+    let fill = row_fill(faded(colors.hover, 0.), Some(colors.hover_2), None, fold);
+    row_end::ending(row_on(
         key("live-folder"),
+        Some(fill),
         glyph,
         SharedString::default(),
         fold,
     ))
     .child(heading(folder.name.clone(), fold, cx))
-    .active(|row| row.bg(colors.hover_2))
-    .when(folder.keyed, |row| {
-        row.child(crate::sidebar_keys::ring(ROW_RADIUS, cx))
-    })
+    .when(folder.keyed, |row| row.child(row_ring(fold, cx)))
     .children(end.map(|end| div().flex_none().opacity(fold.copy()).child(end)))
     .child(caret_end(turn, fold, cx))
     .when(!leaving, |row| {
@@ -417,16 +426,14 @@ fn item_row(
     let icon = div().opacity(ASLEEP).child(icon);
     let title = item.title.clone();
     let unread = item.unread;
-    let row = row(key("live-item"), icon, item.title.clone(), fold)
+    let fill = row_fill(faded(colors.hover, 0.), Some(colors.hover_2), None, fold);
+    let row = row_on(key("live-item"), Some(fill), icon, item.title.clone(), fold)
         .when(unread, row_end::ending)
         .font_weight(FontWeight::MEDIUM)
         // Read, the row is as quiet as a tab asleep; unread, it reads as
         // one that has something new.
         .text_color(if unread { colors.ink } else { colors.ink_2 })
-        .active(|row| row.bg(colors.hover_2))
-        .when(item.keyed, |row| {
-            row.child(crate::sidebar_keys::ring(ROW_RADIUS, cx))
-        })
+        .when(item.keyed, |row| row.child(row_ring(fold, cx)))
         .when(fold.copy() > 0. && unread, |row| {
             row.child(row_end::boxed().opacity(fold.copy()).child(dot(cx)))
         })
