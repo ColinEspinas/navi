@@ -752,17 +752,22 @@ impl Session {
     /// folder, where `onto` stands, `tab` first: it is let go where it was
     /// held, and `onto` goes under it. Tells its id. Two tabs that are not
     /// pinned are put in a new group so, or `tab` joins the group of `onto`
-    /// after it: see [`Session::group_onto`]. The two are tabs of one space
-    /// and of one kind, or nothing happens: `None`.
+    /// after it: see [`Session::group_onto`]. A tab that is not pinned is
+    /// pinned to go with a pinned one. The two are tabs of one space, and a
+    /// pinned tab does not go onto another so: `None`.
     pub fn fold_together(&mut self, tab: TabId, onto: TabId) -> Option<FolderId> {
         if tab == onto {
             return None;
         }
         let (space, _) = self.locate(onto)?;
-        let pinned = |id| self.tab(id).is_some_and(Tab::is_pinned);
         if self.locate(tab)?.0 != space {
             return None;
         }
+        if self.tab(onto).is_some_and(Tab::is_pinned) {
+            // A private tab stays as it is, and goes with none.
+            self.pin(tab);
+        }
+        let pinned = |id| self.tab(id).is_some_and(Tab::is_pinned);
         let first = OutlinePlace {
             folder: None,
             index: 0,
@@ -1180,6 +1185,27 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_that_is_not_pinned_is_pinned_in_the_folder_it_is_let_go_in() {
+        let mut session = Session::new();
+        let [a, b, c] = ["a", "b", "c"].map(|url| session.open(url, Placement::End, true));
+        session.pin(a);
+        let folder = session.fold_tabs(&[a]).expect("a folder");
+        session.place_pinned(b, inside(folder, usize::MAX));
+        assert!(session.tab(b).is_some_and(Tab::is_pinned));
+        assert_eq!(session.shown_space().tabs_in_folder(folder), [a, b]);
+        // Out of its group, and onto a pinned tab: a folder of the two.
+        let group = session.group_tabs(&[c]).expect("a group");
+        session.place_pinned(a, OutlinePlace::END);
+        let made = session.fold_together(c, a).expect("a folder of the two");
+        assert_eq!(session.shown_space().tabs_in_folder(made), [c, a]);
+        assert!(!session.is_group(group));
+        // A private tab is not pinned, and goes with no pinned tab.
+        let private = session.open_private("p", Placement::End, true);
+        assert_eq!(session.fold_together(private, b), None);
+        assert!(session.tab(private).is_some_and(|tab| !tab.is_pinned()));
+    }
+
+    #[test]
     fn folders_nest_and_a_folder_is_not_put_in_itself() {
         let (mut session, ids) = pinned_session(&["a", "b", "c"]);
         let outer = session.add_folder("Outer").expect("a folder");
@@ -1263,10 +1289,11 @@ mod tests {
         // Where `b` stood, `a` first: let go where it was held.
         assert_eq!(rows(&session), ["[New folder 2]", ".a", ".b", "c"]);
         assert_eq!(session.folder(folder).map(Folder::name), Some(NEW_FOLDER));
-        // Not with itself, nor with a tab that is not pinned.
+        // Not with itself, nor onto a tab that is not pinned.
         let other = session.open("d", Placement::End, true);
         assert_eq!(session.fold_together(ids[2], ids[2]), None);
-        assert_eq!(session.fold_together(other, ids[2]), None);
+        assert_eq!(session.fold_together(ids[2], other), None);
+        assert!(session.tab(ids[2]).is_some_and(Tab::is_pinned));
     }
 
     #[test]

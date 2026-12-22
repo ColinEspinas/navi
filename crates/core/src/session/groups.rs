@@ -247,6 +247,17 @@ impl Session {
         true
     }
 
+    /// Pins a group as [`Session::pin_group`] does, and puts the folder it
+    /// becomes at `place` of the outline of the pinned tabs: among them, or
+    /// in a folder.
+    pub fn pin_group_at(&mut self, id: FolderId, place: OutlinePlace) -> bool {
+        let pinned = self.pin_group(id);
+        if pinned {
+            self.place_folder(id, place);
+        }
+        pinned
+    }
+
     /// Moves a tab that is not pinned to `place` of the outline of the
     /// others of its space: into a group, out of one, or to another place
     /// where it is. A pinned tab is unpinned there; a group that is not in
@@ -762,6 +773,35 @@ mod tests {
         assert_eq!(session.folder_of(ids[1]), Some(group));
         assert_eq!(urls(&session), ["b", "c", "a"]);
         assert_eq!(rows(&session), ["a"]);
+    }
+
+    #[test]
+    fn a_group_is_pinned_where_it_is_let_go_among_the_pinned_tabs_or_in_a_folder() {
+        let (mut session, ids) = session_of(&["a", "b", "c", "d", "e"]);
+        session.pin(ids[0]);
+        session.pin(ids[1]);
+        let group = session.group_tabs(&[ids[2], ids[3]]).expect("a group");
+        // Between the two pinned tabs.
+        let between = OutlinePlace {
+            folder: None,
+            index: 1,
+        };
+        assert!(session.pin_group_at(group, between));
+        assert!(!session.is_group(group));
+        assert_eq!(urls(&session), ["a", "c", "d", "b", "e"]);
+        // Another, into the folder it became.
+        let other = session.group_tabs(&[ids[4]]).expect("a group");
+        let inside = OutlinePlace {
+            folder: Some(group),
+            index: usize::MAX,
+        };
+        assert!(session.pin_group_at(other, inside));
+        assert_eq!(session.folder_of(ids[4]), Some(other));
+        assert_eq!(
+            session.shown_space().tabs_in_folder(group),
+            [ids[2], ids[3], ids[4]]
+        );
+        assert!(rows(&session).is_empty());
     }
 
     #[test]

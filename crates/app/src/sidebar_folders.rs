@@ -77,9 +77,12 @@ pub enum FolderAsk {
     /// Put this folder, with what it holds, at this place of the outline of
     /// the pinned tabs, or this group at this one of the others'.
     PlaceFolder(FolderId, OutlinePlace),
-    /// Make a folder of these two pinned tabs, or a group of these two
-    /// others, where the second is; or put the first in the group of the
-    /// second.
+    /// Pin this group: a folder, at this place of the outline of the pinned
+    /// tabs.
+    PinGroup(FolderId, OutlinePlace),
+    /// Make a folder of these two tabs, the second pinned, or a group of
+    /// two that are not, where the second is; or put the first in the
+    /// group of the second.
     FoldTogether(TabId, TabId),
     /// Name the folder being renamed as its field says, or leave its name
     /// as it was.
@@ -154,6 +157,16 @@ impl Item {
             Item::Tab { face, .. } => face.pinned,
             Item::Folder(folder) => folder.pinned,
             Item::Ghost { pinned, .. } => *pinned,
+        }
+    }
+
+    /// Has the row drawn among the pinned ones: it is carried there, and
+    /// would be pinned.
+    pub fn pin(&mut self) {
+        match self {
+            Item::Tab { face, .. } => face.pinned = true,
+            Item::Folder(folder) => folder.pinned = true,
+            Item::Ghost { pinned, .. } => *pinned = true,
         }
     }
 
@@ -579,9 +592,22 @@ pub fn landed(items: &[Row], outline: &Outline, pinned_tabs: usize) -> crate::ta
             None => Intent::MoveTab(tab, to + pinned_tabs),
         })
     };
+    let among_pinned = outline.pinned.clone();
     std::rc::Rc::new(move |landed| {
         use crate::tab_drag::Landed;
         match landed {
+            Landed::Pinned { tab, to, out } => {
+                let place = browser_core::place_between(&among_pinned, to);
+                let pinned = Intent::Folder(FolderAsk::Place(tab, place));
+                Some(match out {
+                    true => Intent::OutOfSplit(tab, Some(Box::new(pinned))),
+                    false => pinned,
+                })
+            }
+            Landed::GroupPinned { group, to } => {
+                let place = browser_core::place_between(&among_pinned, to);
+                Some(Intent::Folder(FolderAsk::PinGroup(group, place)))
+            }
             Landed::IntoSplit { tab, beside, after } => {
                 Some(Intent::SplitBeside(tab, beside, after))
             }
@@ -593,13 +619,18 @@ pub fn landed(items: &[Row], outline: &Outline, pinned_tabs: usize) -> crate::ta
             Landed::Clicked(tab) => Some(Intent::Activate(tab)),
             Landed::FolderMoved { folder, to } => folder_moved(folder, to, &items),
             Landed::FolderOnto { folder, row } => match items.get(row)? {
-                Row::Folder(into) => Some(Intent::Folder(FolderAsk::PlaceFolder(
-                    folder,
-                    OutlinePlace {
+                Row::Folder(into) => {
+                    let place = OutlinePlace {
                         folder: Some(*into),
                         index: usize::MAX,
-                    },
-                ))),
+                    };
+                    // Only the pinned ones take one in: a group is pinned.
+                    let group = items[pinned_rows..].contains(&Row::Folder(folder));
+                    Some(Intent::Folder(match group {
+                        true => FolderAsk::PinGroup(folder, place),
+                        false => FolderAsk::PlaceFolder(folder, place),
+                    }))
+                }
                 Row::Tab(_) => None,
             },
             Landed::FolderClicked(folder) => Some(Intent::Folder(FolderAsk::Toggle(folder))),

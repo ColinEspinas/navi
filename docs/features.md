@@ -93,7 +93,11 @@ version see the [README](../README.md); for how it is built, see
   once in its row. A pinned tab dragged over the middle of a folder goes
   into it, at its end; between two rows it goes after the row above, first
   in an open folder; past the last pinned row it goes out of every folder,
-  last. A folder's row is a heading, as in Arc and Ardia: its glyph a
+  last. A tab that is not pinned is dragged there the same way, up past the
+  hairline: it is pinned where it is let go, in the folder it is let go in,
+  or in a new folder with the pinned tab it is let go onto; tabs picked with
+  it come along. A private tab stays among the others. A folder's row is a
+  heading, as in Arc and Ardia: its glyph a
   folder, closed or open, its name in the first ink and, at the row's end
   where a pinned tab's pin stands, a caret as large as the pin. A click opens or closes a
   folder: its glyph opens or closes, its caret turns down or back, and its
@@ -129,7 +133,9 @@ version see the [README](../README.md); for how it is built, see
   folder, at its end; over a tab's middle it only goes past, and it never
   goes among the rows of a split. Escape, or letting it go beside the
   sidebar, leaves it where it was. A group is dragged the same way among the
-  tabs that are not pinned, never into another group. A folder is not taken
+  tabs that are not pinned, never into another group; dragged up among the
+  pinned tabs, or over the middle of a folder, it becomes a folder there,
+  its tabs pinned. A folder is not taken
   to another space, window or the favorites by dragging.
 - How folders and groups move: a folder or a group opens as one wipe down
   through what it holds, each row uncovered where it stays, and closes as
@@ -173,15 +179,15 @@ version see the [README](../README.md); for how it is built, see
   past its last row, at the top. A tab opened from a tab of a group joins
   it; one the user opens goes last, in none. "Remove from group" in a
   grouped tab's menu puts it right after its group. A group's menu has
-  "Rename", "Edit group…", "Pin group", "Ungroup" (its tabs stay where they
+  "Rename", "Edit group…", "Pin as folder", "Ungroup" (its tabs stay where they
   are, the group goes) and "Close group", which closes its tabs with no
   question, each to be reopened as a closed tab is, in its group when that
   still stands. A group stays while one tab is left, and goes with its last.
   Its tabs sleep, are archived and close as the others do. A tab pinned out
-  of a group leaves it; "Pin group" pins all of its tabs and makes it a
+  of a group leaves it; "Pin as folder" pins all of its tabs and makes it a
   folder after the pinned tabs, with its name, its mark and as open as it
   was, a private tab of it staying among the others (a private window has no
-  "Pin group"). A closed group hides its tabs from the sidebar, the strip
+  "Pin as folder"). A closed group hides its tabs from the sidebar, the strip
   and the keys, but the tab in view. Moving a tab with the keys carries a
   group of one tab along with it. Groups are saved with the session, with
   their marks, and a session saved before there were groups loads as it was.

@@ -260,6 +260,9 @@ impl Shell {
                 self.land_carried(tab, |session| session.place_unpinned(tab, place));
             }
             FolderAsk::PlaceFolder(folder, place) => self.session.place_folder(folder, place),
+            FolderAsk::PinGroup(group, place) => {
+                self.session.pin_group_at(group, place);
+            }
             FolderAsk::FoldTogether(tab, onto) => {
                 let picked = self.picked_with(tab);
                 // Let go onto a tab of a group, it joins that group: only
@@ -557,7 +560,7 @@ fn group_menu(private: bool, on_row: bool) -> Vec<Vec<Item>> {
         vec![
             rename_folder_item(on_row),
             Item::new("Edit group…", Action::EditFolder),
-            Item::new("Pin group", Action::PinGroup).enabled(!private),
+            Item::new("Pin as folder", Action::PinGroup).enabled(!private),
             Item::new("Ungroup", Action::Ungroup),
         ],
         vec![Item::new("Close group", Action::CloseGroup)],

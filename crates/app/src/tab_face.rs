@@ -54,6 +54,8 @@ pub struct TabFace {
     /// The user pinned the tab: it stands with the pinned ones, before the
     /// others.
     pub pinned: bool,
+    /// A private tab, which is never pinned.
+    pub private: bool,
     pub active: bool,
     loading: bool,
     /// The tab's page is not loaded: it loads when the user goes to it.
@@ -161,6 +163,7 @@ impl TabFace {
         Self {
             id: tab.id(),
             title: tab.label().to_string().into(),
+            private: tab.is_private(),
             // A private tab is told apart at a glance, wherever it is in
             // the list and however little of it shows. Its site's icon is
             // not even looked for: reading it marks it as used.

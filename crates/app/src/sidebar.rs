@@ -700,6 +700,16 @@ impl RenderOnce for Sidebar {
                 })
                 .collect()
         };
+        // The others are pinned let go among the pinned rows, but for the
+        // private tabs. Without its outline, the list has no place there.
+        let pins: Vec<Row> = match outline.is_some() {
+            true => items[pinned_rows..]
+                .iter()
+                .filter(|item| !item.tab().is_some_and(|face| face.private))
+                .map(Item::row)
+                .collect(),
+            false => Vec::new(),
+        };
         // Each space has its own list: going to another changes all of it.
         // Two fingers swiped sideways move it to the space beside, and
         // whatever else goes to a space, a mark clicked, a key or a menu,
@@ -795,8 +805,8 @@ impl RenderOnce for Sidebar {
             // pinned tab.
             others_from: pinned_tabs,
             link_positions,
-            // A pinned tab let go onto another row makes a folder of the
-            // two, or goes into that folder; another tab makes a group, or
+            // A tab let go onto a pinned row makes a folder of the two, or
+            // goes into that folder; onto another, it makes a group, or
             // goes into that group.
             onto: match outline.is_some() {
                 true => vec![0, 1],
@@ -806,6 +816,7 @@ impl RenderOnce for Sidebar {
             // of a split let go out of them leaves it.
             splits,
             closed_to_folders,
+            pins,
         };
         let drag = TabDrag::of("sidebar-drag", &rows_in_order, &slots, window, cx);
         link_drop::keep_list(&slots);
@@ -833,6 +844,11 @@ impl RenderOnce for Sidebar {
             .map(|faces| faces.iter().map(|face| face.id).collect())
             .unwrap_or_default();
         drag.arrange(&mut tabs, |row| !row.leaving);
+        if let Some(pinned) = drag.pins() {
+            for row in tabs.iter_mut().filter(|row| row.item.row() == pinned) {
+                row.item.pin();
+            }
+        }
         // A tab picked with others, carried, takes them along.
         let carrying_picked = tabs
             .iter()

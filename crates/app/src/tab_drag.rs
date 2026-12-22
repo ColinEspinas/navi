@@ -3,7 +3,9 @@
 //! The sidebar and the tab strip both list the tabs along one axis, and both
 //! get the same behaviour from here. A list has its tabs in groups, the
 //! pinned ones and then the others: the tabs of a group are each as long as
-//! the others of it, and a tab is carried only among them. A tab that is
+//! the others of it, and a tab is carried only among them, but for the rows
+//! a list says go among the pinned ones too, to be pinned where they are
+//! let go ([`Slots::pins`]). A tab that is
 //! pressed and pulled is carried under the pointer, drawn by its list as it
 //! looks there. Its place among the others stays, empty, and goes where the
 //! tab would land, while the others travel to make that room. Let go, the
@@ -155,6 +157,9 @@ pub struct Slots {
     /// The rows a carried folder does not go among, nor onto: those of each
     /// group, for a group is in no other.
     pub closed_to_folders: Vec<SplitRows>,
+    /// The rows of the others that are carried among those of the first
+    /// group too, the pinned ones, or onto them, and are pinned there.
+    pub pins: Vec<Row>,
 }
 
 impl Slots {
@@ -214,6 +219,25 @@ impl Slots {
                 (landing_in(&self.groups, from, along), None)
             }
         })
+    }
+
+    /// Where a row of the others, carried by a pointer at `pointer`, would
+    /// land among the pinned ones: see [`pinned_landing`].
+    fn pinned_landing(
+        &self,
+        pointer: Point<Pixels>,
+        last: Option<usize>,
+        takes: &dyn Fn(usize) -> bool,
+    ) -> Option<(usize, Option<usize>)> {
+        let list = self.scroll.bounds();
+        let (aside, breadth) = match self.axis {
+            Axis::Vertical => (pointer.x - list.left(), list.size.width),
+            Axis::Horizontal => (pointer.y - list.top(), list.size.height),
+        };
+        if !within_reach(f32::from(aside), f32::from(breadth)) {
+            return None;
+        }
+        pinned_landing(*self.groups.first()?, self.along(pointer), last, takes)
     }
 
     /// Scrolls the list under a tab carried by a pointer at `pointer`, as far
@@ -717,6 +741,40 @@ fn landing_or_onto(
     (first + lands, None)
 }
 
+/// Where a row that is none of `pinned`, the first group, would land among
+/// its rows with the pointer `pointed` from the start of what is scrolled:
+/// at a position among them, up to after the last, or onto one, as
+/// [`landing_or_onto`] has it. `last` is the position it was drawn at among
+/// them the frame before, when it was. None past the end of them, as they
+/// are drawn: with its place among them it stays there until the pointer is
+/// past that too, so that a hand at the edge does not have it come and go.
+/// None too when nothing is pinned: there is nowhere to aim at.
+fn pinned_landing(
+    pinned: Group,
+    pointed: f32,
+    last: Option<usize>,
+    takes: &dyn Fn(usize) -> bool,
+) -> Option<(usize, Option<usize>)> {
+    let drawn = pinned.count + usize::from(last.is_some());
+    if pinned.count == 0 || pointed >= pinned.first + pinned.pitch * drawn as f32 {
+        return None;
+    }
+    // As if it came from after the last of them.
+    let with_it = Group {
+        count: pinned.count + 1,
+        ..pinned
+    };
+    let along = pointed - pinned.pitch / 2.;
+    let last = last.unwrap_or(pinned.count);
+    Some(landing_or_onto(
+        &[with_it],
+        pinned.count,
+        along,
+        last,
+        takes,
+    ))
+}
+
 /// The position, among `count` tabs `pitch` apart, of the one whose middle
 /// is `middle` from the start of the first: that of the tab its middle is
 /// over. Before the first tab it is the first position, past the last the
@@ -1030,6 +1088,9 @@ struct Held {
     /// The split it was drawn in on the last frame, by its place among
     /// [`Slots::splits`].
     drawn_into: Option<usize>,
+    /// It was drawn among the pinned rows on the last frame, being none:
+    /// see [`Slots::pins`].
+    drawn_pinned: bool,
 }
 
 /// The tab a drag carries, as its list is to draw it this frame.
@@ -1049,6 +1110,8 @@ struct Carried {
     into: Option<InSplit>,
     /// The whole of its split is carried with it: Alt is held.
     whole: bool,
+    /// It is none of the pinned rows, and would land among them.
+    pinned: bool,
 }
 
 /// Where in a split a carried tab would land.
@@ -1066,6 +1129,9 @@ struct InSplit {
 pub enum Landed {
     /// At another position among the rows.
     Moved { tab: TabId, to: usize },
+    /// A tab that is not pinned, at this position among the pinned rows,
+    /// `out` of the split it was in, when it leaves one.
+    Pinned { tab: TabId, to: usize, out: bool },
     /// Onto the row at this position among the rows, as they were.
     Onto { tab: TabId, row: usize },
     /// Among the rows of a split, beside its tab `beside`: before it, or
@@ -1082,6 +1148,8 @@ pub enum Landed {
     Clicked(TabId),
     /// A folder, at another position among the rows.
     FolderMoved { folder: FolderId, to: usize },
+    /// A group, at this position among the pinned rows.
+    GroupPinned { group: FolderId, to: usize },
     /// A folder, onto the row at this position among the rows.
     FolderOnto { folder: FolderId, row: usize },
     /// A folder pulled nowhere: a click on it.
@@ -1101,8 +1169,10 @@ impl Landed {
                 tab,
                 Some(Box::new(Intent::MoveTab(tab, to))),
             )),
-            // Such a list has no folder to carry.
+            // Such a list has no folder to carry, and pins nothing.
             Landed::Onto { .. }
+            | Landed::Pinned { .. }
+            | Landed::GroupPinned { .. }
             | Landed::FolderMoved { .. }
             | Landed::FolderOnto { .. }
             | Landed::FolderClicked(_) => None,
@@ -1118,6 +1188,10 @@ impl Carried {
             Row::Folder(folder) => {
                 return match self.onto {
                     Some(row) => Some(Landed::FolderOnto { folder, row }),
+                    None if self.pinned => Some(Landed::GroupPinned {
+                        group: folder,
+                        to: self.to,
+                    }),
                     None if self.to != self.from => Some(Landed::FolderMoved {
                         folder,
                         to: self.to,
@@ -1129,6 +1203,13 @@ impl Carried {
         };
         if let Some(row) = self.onto {
             return Some(Landed::Onto { tab, row });
+        }
+        if self.pinned {
+            return Some(Landed::Pinned {
+                tab,
+                to: self.to,
+                out: self.own.is_some() && !self.whole,
+            });
         }
         if !self.strayed && self.to == self.from {
             // A hand that shook on the press pulled the tab nowhere: it
@@ -1240,7 +1321,17 @@ impl TabDrag {
                         || matches!(rows.get(at), Some(Row::Folder(_)))
                             && !slots.closed_to_folders.iter().any(|rows| rows.holds(at))
                 };
-                let landing = slots.landing(corner, pointer, from, last, &takes);
+                let pinned = slots
+                    .pins
+                    .contains(&held.row)
+                    .then(|| {
+                        let last = held.drawn_pinned.then_some(last);
+                        slots.pinned_landing(pointer, last, &takes)
+                    })
+                    .flatten();
+                held.drawn_pinned = pinned.is_some();
+                let landing = pinned.or_else(|| slots.landing(corner, pointer, from, last, &takes));
+                let pinned = pinned.is_some();
                 let own = slots.splits.iter().position(|split| split.holds(from));
                 let mut bands = bands(&slots.splits, from, whole || folder);
                 if folder {
@@ -1248,6 +1339,7 @@ impl TabDrag {
                 }
                 // Between rows, and not onto one, it may land in a split.
                 let (to, onto, into) = match landing {
+                    Some((to, onto)) if pinned => (Some(to), onto, None),
                     Some((to, None)) => {
                         let lean = slots.lean(corner, from, to);
                         let was = (last, held.drawn_at.map_or(own, |_| held.drawn_into));
@@ -1258,7 +1350,7 @@ impl TabDrag {
                     // Too far to the side, it is where it was.
                     None => (None, None, own),
                 };
-                held.strayed |= to != Some(from) || slots.away(corner, from);
+                held.strayed |= pinned || to != Some(from) || slots.away(corner, from);
                 let to = to.unwrap_or(from);
                 held.drawn_at = Some(to);
                 held.drawn_into = into;
@@ -1282,6 +1374,7 @@ impl TabDrag {
                     own,
                     into,
                     whole,
+                    pinned,
                 })
             });
             (carried, travelling, scrolling, ends)
@@ -1333,6 +1426,14 @@ impl TabDrag {
     pub fn carries_folder(&self, folder: FolderId) -> bool {
         self.carried
             .is_some_and(|carried| carried.row == Row::Folder(folder))
+    }
+
+    /// The row carried that is none of the pinned ones and would be pinned,
+    /// let go where it is: it is drawn among them.
+    pub fn pins(&self) -> Option<Row> {
+        self.carried
+            .filter(|carried| carried.pinned)
+            .map(|carried| carried.row)
     }
 
     /// The tab carried with the whole of its split, Alt held, if one is.
@@ -1430,6 +1531,7 @@ impl TabDrag {
                 scrolled_at: None,
                 drawn_at: None,
                 drawn_into: None,
+                drawn_pinned: false,
             };
             kept.update(cx, |kept, cx| {
                 kept.held = Some(held);
@@ -1903,7 +2005,78 @@ mod tests {
             own: None,
             into: None,
             whole: false,
+            pinned: false,
         }
+    }
+
+    #[test]
+    fn a_row_let_go_among_the_pinned_ones_is_pinned_there() {
+        let tab = TabId::from_u64(7);
+        let pinned = |carried| Carried {
+            pinned: true,
+            ..carried
+        };
+        // At its own position too: the first of the others, let go after
+        // the last pinned row.
+        for to in [1, 3] {
+            assert_eq!(
+                pinned(carried(3, to, true)).release(),
+                Some(Landed::Pinned {
+                    tab,
+                    to,
+                    out: false
+                })
+            );
+        }
+        // Out of its split, unless the whole of it is carried.
+        for (whole, out) in [(false, true), (true, false)] {
+            let of_split = Carried {
+                own: Some(0),
+                whole,
+                ..pinned(carried(3, 1, true))
+            };
+            assert_eq!(of_split.release(), Some(Landed::Pinned { tab, to: 1, out }));
+        }
+        let group = FolderId::from_u64(4);
+        let carried = Carried {
+            row: Row::Folder(group),
+            ..pinned(carried(3, 1, true))
+        };
+        assert_eq!(
+            carried.release(),
+            Some(Landed::GroupPinned { group, to: 1 })
+        );
+    }
+
+    #[test]
+    fn a_row_of_the_others_lands_between_the_pinned_ones_or_onto_one() {
+        let pinned = Group {
+            count: 3,
+            first: 0.,
+            pitch: 30.,
+        };
+        let at = |pointed, last| pinned_landing(pinned, pointed, last, &|_| true);
+        // Past the pinned rows it is not among them.
+        assert_eq!(at(95., None), None);
+        // Over the middle of the last, onto it; at its end, after it.
+        assert_eq!(at(75., None), Some((3, Some(2))));
+        assert_eq!(at(88., None), Some((3, None)));
+        // Its place is then among them: it stays until past that.
+        assert_eq!(at(95., Some(3)), Some((3, None)));
+        assert_eq!(at(121., Some(3)), None);
+        // Onto the first, and before it.
+        assert_eq!(at(15., None), Some((1, Some(0))));
+        assert_eq!(at(2., None), Some((0, None)));
+        // The rows after its place are one further down.
+        assert_eq!(at(45., Some(0)), Some((0, Some(0))));
+        // A row that takes none is gone past at its middle.
+        assert_eq!(
+            pinned_landing(pinned, 40., None, &|_| false),
+            Some((1, None))
+        );
+        // With nothing pinned there is nowhere to go.
+        let none = Group { count: 0, ..pinned };
+        assert_eq!(pinned_landing(none, 0., None, &|_| true), None);
     }
 
     #[test]
