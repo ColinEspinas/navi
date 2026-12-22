@@ -260,7 +260,7 @@ wrap_render_process_handler! {
             let argument = |at: usize| {
                 v8_value_create_string(Some(&CefString::from(text(arguments.string(at)).as_str())))
             };
-            let given: Vec<Option<V8Value>> = (0..arguments.size().min(3)).map(argument).collect();
+            let given: Vec<Option<V8Value>> = (0..arguments.size().min(4)).map(argument).collect();
             filler.execute_function_with_context(Some(&mut context), None, Some(&given));
             1
         }

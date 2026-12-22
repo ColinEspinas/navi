@@ -1,10 +1,11 @@
-//! The system keeps the key of the addresses and cards: the Credential
-//! Manager of the user's account on Windows, their keychain on macOS. The
-//! key is never written in the profile, so a copy of the profile alone does
-//! not open them. It is a key of its own, apart from the passwords'.
+//! The system keeps the keys of the sealed files of a profile, the addresses
+//! and cards and the logins on this device: the Credential Manager of the
+//! user's account on Windows, their keychain on macOS. A key is never
+//! written in the profile, so a copy of the profile alone does not open
+//! them. Each file has a key of its own.
 //!
-//! A profile for trying keeps it in its own folder instead, and never asks
-//! the system: see [`crate::kept_for_trying`].
+//! A profile for trying keeps them in its own folder instead, and never
+//! asks the system: see [`crate::kept_for_trying`].
 
 use crate::kept_for_trying;
 use anyhow::{Context as _, Result};
@@ -16,7 +17,7 @@ const SERVICE: &str = "Navi addresses and cards";
 /// The file a profile for trying keeps the key in.
 const FILE_FOR_TRYING: &str = "addresses and cards";
 
-/// The key of the addresses and cards of one profile, kept by the system.
+/// The key of one sealed file of one profile, kept by the system.
 pub struct SystemKeeper {
     service: &'static str,
     /// The profile, by its folder: each profile has a key of its own.
@@ -26,11 +27,23 @@ pub struct SystemKeeper {
 }
 
 impl SystemKeeper {
+    /// The key of the addresses and cards.
     pub fn new(profile: &Path, for_trying: bool) -> Self {
+        Self::of(SERVICE, FILE_FOR_TRYING, profile, for_trying)
+    }
+
+    /// The key kept under `service` for `profile`, or for a profile for
+    /// trying in its file called `file_for_trying`.
+    pub fn of(
+        service: &'static str,
+        file_for_trying: &str,
+        profile: &Path,
+        for_trying: bool,
+    ) -> Self {
         Self {
-            service: SERVICE,
+            service,
             account: profile.display().to_string(),
-            file_for_trying: for_trying.then(|| kept_for_trying::file(profile, FILE_FOR_TRYING)),
+            file_for_trying: for_trying.then(|| kept_for_trying::file(profile, file_for_trying)),
         }
     }
 
@@ -49,14 +62,14 @@ impl KeyKeeper for SystemKeeper {
             };
             return Key::from_text(&text)
                 .map(Some)
-                .context("what the profile keeps for the addresses and cards is not a key");
+                .context("what the profile keeps is not a key");
         }
         match self.entry()?.get_password() {
             Ok(text) => {
                 let text = zeroize::Zeroizing::new(text);
                 Key::from_text(&text)
                     .map(Some)
-                    .context("what the system keeps for the addresses and cards is not a key")
+                    .context("what the system keeps is not a key")
             }
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(error) => Err(error).context("the system did not give the key"),

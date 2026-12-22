@@ -436,6 +436,38 @@ impl AutofillStore {
         Ok(id)
     }
 
+    /// Saves the addresses another browser kept, those not saved already,
+    /// at once. How many were saved.
+    pub fn take_in_addresses(&mut self, addresses: Vec<Address>, now: u64) -> Result<usize> {
+        let before = self.kept.addresses.len();
+        for address in addresses {
+            let address = address.tidied();
+            let saved = self
+                .kept
+                .addresses
+                .iter()
+                .any(|saved| saved.address == address);
+            if address.is_empty() || saved {
+                continue;
+            }
+            let id = self.next_id();
+            self.kept.addresses.push(SavedAddress {
+                id,
+                address,
+                created: now,
+                changed: now,
+            });
+        }
+        let added = self.kept.addresses.len() - before;
+        if added > 0
+            && let Err(error) = self.write()
+        {
+            self.kept.addresses.truncate(before);
+            return Err(error);
+        }
+        Ok(added)
+    }
+
     /// Puts `address` in place of the one saved under `id`, as the user
     /// edited it. `false` when there is none.
     pub fn replace_address(&mut self, id: EntryId, address: Address, now: u64) -> Result<bool> {

@@ -162,6 +162,30 @@ openssl pkey -in update-signing-key.pem -pubout -outform DER | tail -c 32 | od -
 
 The second line prints the 32 bytes of the public half for `RELEASE_KEY`.
 
+## Passkeys on macOS
+
+macOS lets a browser use the passkeys of the system (iCloud Keychain, and
+the password managers the user turned on in System Settings) only when its
+signature carries `com.apple.developer.web-browser.public-key-credential`.
+Chromium looks for it as a page asks (`ProcessHasEntitlement`,
+`device/fido/mac/icloud_keychain_sys.mm`), and without it says that this
+computer has no passkeys of its own.
+
+It cannot be added to a build signed for no one, or by this Mac's own
+identity: macOS stops such a program as it starts. It takes, in order:
+
+1. An Apple Developer account of an organization. Apple's page on the
+   entitlement says its Account Holder asks for it, at
+   <https://developer.apple.com/contact/request/macos-browsers-passkeys/>.
+2. Once granted, a Developer ID provisioning profile for
+   `com.colinespinas.navi` that has it, kept in the bundle as
+   `Contents/embedded.provisionprofile`.
+3. The application signed with the Developer ID and an entitlements file
+   that names it with the application's and the team's identifiers. The
+   helpers inside do not carry it.
+
+`scripts/bundle-macos.sh` does none of this yet.
+
 ## Trying an update
 
 `NAVI_UPDATE_FROM` names another place to find the newest release, a

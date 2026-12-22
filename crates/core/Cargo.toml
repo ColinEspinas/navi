@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+csv = "1"
 # The logins older versions kept were sealed with XChaCha20-Poly1305, from
 # RustCrypto: read once, to move them into the user's password manager.
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
@@ -28,7 +29,13 @@ ruzstd = "0.8"
 # in with it: a salted hash, never the password. Also the SHA-256 of the
 # translation files.
 sha2 = "0.11"
+# The one-time codes of the logins kept on this device (RFC 6238): an HMAC
+# of SHA-1, SHA-256 or SHA-512, as the site that gave the key says.
+hmac = "0.13"
+sha1 = "0.11"
 url = "2"
+# How many guesses a password would take: see `src/passwords/health.rs`.
+zxcvbn = { version = "3.1", default-features = false }
 zeroize = "1"
 
 # The bookmarks and the history of other browsers are SQLite databases.

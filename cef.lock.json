@@ -6,8 +6,8 @@
       "sha256": "8bf57533d2e20ebe1a41eaa70a8c47c1b244a61db26a1cdda03a2eb3e7852763"
     },
     "windows-x64": {
-      "url": "https://github.com/ColinEspinas/cef/releases/download/navi-158.0.7-4/navi-cef-158.0.7-windows-x64.tar.bz2",
-      "sha256": "ba23d03185f16795c9acf8bd50406af44458cef087f785f12bb15a4343f110ad"
+      "url": "https://github.com/ColinEspinas/cef/releases/download/navi-158.0.7-5/navi-cef-158.0.7-windows-x64.tar.bz2",
+      "sha256": "e4086d2eda14a8ea7507e2caf90a24a91d18102539f7b9c4d2e8c760f65ddde9"
     }
   }
 }
