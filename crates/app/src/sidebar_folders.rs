@@ -31,7 +31,7 @@
 use crate::{
     context_menu, row_end,
     shell::{Intent, IntentHandler},
-    sidebar::{Fold, GLYPH, ROW_RADIUS, row, row_fill, row_on, row_ring},
+    sidebar::{Fold, GLYPH, ROW_RADIUS, indented, row, row_fill, row_on, row_ring},
     tab_drag::Row,
     tab_face::TabFace,
 };
@@ -487,10 +487,7 @@ pub fn ghost_row(pinned: bool, level: f32, fold: Fold, cx: &App) -> AnyElement {
                 .child(name),
         )
         .child(caret_end(1., fold, cx));
-    div()
-        .pl(px(indent(level, fold)))
-        .child(row)
-        .into_any_element()
+    indented(row, indent(level, fold)).into_any_element()
 }
 
 /// How long a carried tab rests over the middle of a row before the rows
@@ -809,7 +806,7 @@ pub fn folder_row(
     };
     // A press on the row is not outside the folder's card.
     crate::space_bar::noted(
-        div().pl(px(indent(level, fold))).child(row),
+        div().child(indented(row, indent(level, fold))),
         crate::space_bar::Trigger::FolderRow(id),
     )
     .into_any_element()

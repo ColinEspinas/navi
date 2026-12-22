@@ -1215,13 +1215,10 @@ impl RenderOnce for Sidebar {
                     let around = Around {
                         onto: is_onto,
                         mates,
+                        // A tab a folder holds is a level further in.
+                        indent: sidebar_folders::indent(level, fold),
                     };
-                    let row = tab_row(tab, around, fold, &drag, on_intent.clone(), window, cx);
-                    // A tab a folder holds is a level further in.
-                    div()
-                        .pl(px(sidebar_folders::indent(level, fold)))
-                        .child(row)
-                        .into_any_element()
+                    tab_row(tab, around, fold, &drag, on_intent.clone(), window, cx)
                 }
                 Item::Folder(folder) => {
                     let folder = Present {
@@ -1866,6 +1863,12 @@ pub(crate) fn row(
     row_on(id, None, glyph, text, fold)
 }
 
+/// `row`, a level or more into folders: what it shows is `indent` further
+/// in, and its fill is as wide as that of any row, as the highlight is.
+pub(crate) fn indented<T: Styled>(row: T, indent: f32) -> T {
+    row.pl(px(ROW_INSET + indent))
+}
+
 /// The group a row is, for its fill to follow a press on it.
 const ROW_GROUP: &str = "sidebar-row";
 
@@ -2124,6 +2127,8 @@ struct Around {
     onto: Onto,
     /// The tabs of its split, itself among them, when it is in one.
     mates: Option<Rc<Vec<TabFace>>>,
+    /// How far in it is, in the folders that hold it.
+    indent: f32,
 }
 
 fn tab_row(
@@ -2139,7 +2144,11 @@ fn tab_row(
     let Present {
         item: tab, leaving, ..
     } = tab;
-    let Around { onto, mates } = around;
+    let Around {
+        onto,
+        mates,
+        indent,
+    } = around;
     let id = tab.id;
 
     // Each state of the row is a colour or an opacity that fades.
@@ -2186,7 +2195,7 @@ fn tab_row(
     // Named, the row is the field its name is changed in, as a folder's
     // row is.
     if let Some(field) = tab.renaming.clone().filter(|_| fold.copy > 0. && !leaving) {
-        return naming_row(&tab, leading, field, fold, on_intent, cx);
+        return naming_row(&tab, leading, field, indent, fold, on_intent, cx);
     }
 
     let pinned = tab.pinned;
@@ -2253,114 +2262,111 @@ fn tab_row(
     );
     // Pressed, the row darkens, as fndn's rows do.
     let fill = row_fill(fill, Some(colors.hover_2), tab.split, fold);
-    row_end::ending(row_on(
-        tab.key("tab"),
-        Some(fill),
-        leading,
-        tab.title.clone(),
-        fold,
-    ))
-    .font_weight(FontWeight::MEDIUM)
-    .text_color(mix(
-        colors.ink_2,
-        colors.ink,
-        // Unread, its title stands out as a live folder's item does.
-        active.max(beside).max(picked).max(unread),
-    ))
-    .when(along < 1., |row| row.opacity(along))
-    .map(|row| in_split(row, tab.split, fold, cx))
-    .when(tab.keyed, |row| row.child(row_ring(fold, cx)))
-    // A key's command about one tab acts on the tab under the pointer.
-    .child(crate::aimed_tab::mark(id))
-    .on_hover(on_hover)
-    .children(tab.tidied_mark(fold.copy, cx))
-    .children(sidebar_folders::onto_says(onto, onto_shown, fold, cx))
-    .children(sidebar_folders::onto_edge(onto_shown, cx))
-    .children(sound.map(|sound| {
-        // The last of the row while the close button is folded away.
-        let last = if pinned { 0. } else { 1. - hovered.max(active) };
-        div()
-            .flex_none()
-            .opacity(fold.copy)
-            .child(sound.reach(last))
-    }))
-    // A pinned tab's row has a pin where a close button would be, or
-    // what its page says is unread. One that has something to put back
-    // has the button too, in the pin's place, on the active row and
-    // under the pointer.
-    .when(fold.copy > 0. && pinned, |row| {
-        let button = hovered.max(active) * f32::from(u8::from(closes && !leaving));
-        let resting = fold.copy * (1. - button);
-        row.child(
-            div()
-                .relative()
-                .flex_none()
-                .child(match tab.unread {
-                    Some(unread) => div()
-                        .opacity(resting)
-                        .child(crate::tab_face::unread_end(unread, cx))
-                        .into_any_element(),
-                    None => pin(resting, cx).into_any_element(),
-                })
-                .when(button > 0., |place| {
-                    place.child(
-                        div()
-                            .absolute()
-                            .top(px(-row_end::INSET))
-                            .right_0()
-                            .opacity(button * fold.copy)
-                            .child(close()),
-                    )
-                }),
-        )
-    })
-    // The close button shows on the active row and under the pointer.
-    .when(fold.copy > 0. && !pinned && !leaving, |row| {
-        let shown = hovered.max(active);
-        row.child(
+    let row = row_on(tab.key("tab"), Some(fill), leading, tab.title.clone(), fold);
+    row_end::ending(indented(row, indent))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(mix(
+            colors.ink_2,
+            colors.ink,
+            // Unread, its title stands out as a live folder's item does.
+            active.max(beside).max(picked).max(unread),
+        ))
+        .when(along < 1., |row| row.opacity(along))
+        .map(|row| in_split(row, tab.split, fold, cx))
+        .when(tab.keyed, |row| row.child(row_ring(fold, cx)))
+        // A key's command about one tab acts on the tab under the pointer.
+        .child(crate::aimed_tab::mark(id))
+        .on_hover(on_hover)
+        .children(tab.tidied_mark(fold.copy, cx))
+        .children(sidebar_folders::onto_says(onto, onto_shown, fold, cx))
+        .children(sidebar_folders::onto_edge(onto_shown, cx))
+        .children(sound.map(|sound| {
+            // The last of the row while the close button is folded away.
+            let last = if pinned { 0. } else { 1. - hovered.max(active) };
             div()
                 .flex_none()
-                .opacity(shown * fold.copy)
-                .when(close_folds, |place| {
-                    place
-                        .w(px((row_end::SIZE + row_end::INSET) * shown))
-                        .mr(px(-row_end::INSET * shown))
-                        // It stands against the speaker, the row's gap
-                        // taken back: two buttons of one kind, side by side.
-                        .ml(px(-ITEM_GAP))
-                        .overflow_hidden()
-                })
-                .child(close()),
-        )
-    })
-    .when(!leaving, |row| {
-        // A second click names the tab, in its row. With `Ctrl` or
-        // `Shift` held, a click picks it with others.
-        let activate = {
-            let on_intent = on_intent.clone();
-            move |event: &ClickEvent, window: &mut Window, cx: &mut App| match event.click_count() {
-                2 => on_intent(Intent::TabName(TabNameAsk::Rename(id, None)), window, cx),
-                _ => on_intent(Intent::PickTab(id, pick_of(event, cx)), window, cx),
-            }
-        };
-        row.when(hinted, |row| {
-            row.tooltip(move |_, cx| Tooltip::build(title.clone(), None, cx))
+                .opacity(fold.copy)
+                .child(sound.reach(last))
+        }))
+        // A pinned tab's row has a pin where a close button would be, or
+        // what its page says is unread. One that has something to put back
+        // has the button too, in the pin's place, on the active row and
+        // under the pointer.
+        .when(fold.copy > 0. && pinned, |row| {
+            let button = hovered.max(active) * f32::from(u8::from(closes && !leaving));
+            let resting = fold.copy * (1. - button);
+            row.child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(match tab.unread {
+                        Some(unread) => div()
+                            .opacity(resting)
+                            .child(crate::tab_face::unread_end(unread, cx))
+                            .into_any_element(),
+                        None => pin(resting, cx).into_any_element(),
+                    })
+                    .when(button > 0., |place| {
+                        place.child(
+                            div()
+                                .absolute()
+                                .top(px(-row_end::INSET))
+                                .right_0()
+                                .opacity(button * fold.copy)
+                                .child(close()),
+                        )
+                    }),
+            )
         })
-        .on_click(activate)
-        .on_mouse_down(MouseButton::Middle, {
-            let on_intent = on_intent.clone();
-            move |_, window, cx| on_intent(Intent::Close(id), window, cx)
+        // The close button shows on the active row and under the pointer.
+        .when(fold.copy > 0. && !pinned && !leaving, |row| {
+            let shown = hovered.max(active);
+            row.child(
+                div()
+                    .flex_none()
+                    .opacity(shown * fold.copy)
+                    .when(close_folds, |place| {
+                        place
+                            .w(px((row_end::SIZE + row_end::INSET) * shown))
+                            .mr(px(-row_end::INSET * shown))
+                            // It stands against the speaker, the row's gap
+                            // taken back: two buttons of one kind, side by side.
+                            .ml(px(-ITEM_GAP))
+                            .overflow_hidden()
+                    })
+                    .child(close()),
+            )
         })
-        // The other button asks for the tab's menu, where the pointer
-        // is. With a menu open, it moves the menu here.
-        .map(|row| {
-            context_menu::asking(row, under_menu, move |at, window, cx| {
-                on_intent(Intent::OpenTabMenu(id, at), window, cx)
+        .when(!leaving, |row| {
+            // A second click names the tab, in its row. With `Ctrl` or
+            // `Shift` held, a click picks it with others.
+            let activate = {
+                let on_intent = on_intent.clone();
+                move |event: &ClickEvent, window: &mut Window, cx: &mut App| match event
+                    .click_count()
+                {
+                    2 => on_intent(Intent::TabName(TabNameAsk::Rename(id, None)), window, cx),
+                    _ => on_intent(Intent::PickTab(id, pick_of(event, cx)), window, cx),
+                }
+            };
+            row.when(hinted, |row| {
+                row.tooltip(move |_, cx| Tooltip::build(title.clone(), None, cx))
             })
+            .on_click(activate)
+            .on_mouse_down(MouseButton::Middle, {
+                let on_intent = on_intent.clone();
+                move |_, window, cx| on_intent(Intent::Close(id), window, cx)
+            })
+            // The other button asks for the tab's menu, where the pointer
+            // is. With a menu open, it moves the menu here.
+            .map(|row| {
+                context_menu::asking(row, under_menu, move |at, window, cx| {
+                    on_intent(Intent::OpenTabMenu(id, at), window, cx)
+                })
+            })
+            .child(grip)
         })
-        .child(grip)
-    })
-    .into_any_element()
+        .into_any_element()
 }
 
 /// The row of a tab whose name is being changed: the surface and the
@@ -2372,13 +2378,15 @@ fn naming_row(
     tab: &TabFace,
     leading: impl IntoElement,
     field: Entity<TextField>,
+    indent: f32,
     fold: Fold,
     on_intent: IntentHandler,
     cx: &App,
 ) -> AnyElement {
     let colors = cx.theme().colors();
     let away = on_intent.clone();
-    row(tab.key("tab"), leading, SharedString::default(), fold)
+    let row = row(tab.key("tab"), leading, SharedString::default(), fold);
+    indented(row, indent)
         .font_weight(FontWeight::MEDIUM)
         .text_color(colors.ink)
         .bg(colors.surface)

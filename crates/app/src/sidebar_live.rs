@@ -14,7 +14,9 @@
 use crate::{
     context_menu, row_end,
     shell::{Intent, IntentHandler},
-    sidebar::{Fold, GLIDE, GLYPH, ROW_GAP, ROW_HEIGHT, ROW_RADIUS, row_fill, row_on, row_ring},
+    sidebar::{
+        Fold, GLIDE, GLYPH, ROW_GAP, ROW_HEIGHT, ROW_RADIUS, indented, row_fill, row_on, row_ring,
+    },
     sidebar_folders::{CARD_EDGE, caret_end, folder_card, heading, indent},
     site_icons,
 };
@@ -462,7 +464,7 @@ fn item_row(
             .on_mouse_down(MouseButton::Middle, move |_, window, cx| middle(window, cx))
         });
     // An item is a level into its folder, as a pinned tab in a folder is.
-    div().pl(px(indent(1., fold))).child(row).into_any_element()
+    indented(row, indent(1., fold)).into_any_element()
 }
 
 #[cfg(test)]
