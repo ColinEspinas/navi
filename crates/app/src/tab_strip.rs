@@ -637,7 +637,7 @@ fn strip_tab(
                 close_hovered,
             )))
     };
-    let title = tab.title.clone();
+    let title = tab.told();
     // While a tab is carried nothing tells a title.
     let under_menu = tab.under_menu;
     let hinted = !under_menu && !drag.is_on();

@@ -19,7 +19,7 @@ use crate::{
     folder_card::{FolderCard, FolderCardEvent, Stop},
     sidebar_folders::{FolderAsk, Outline},
     sidebar_keys::{self, Spot},
-    tab_face::{TabFace, UnreadMark},
+    tab_face::TabFace,
 };
 use browser_core::{
     BuiltIn, Command, FolderId, Keymap, NEW_FOLDER, NEW_GROUP, OutlineRow, Placement, Tab, TabId,
@@ -196,16 +196,15 @@ impl Shell {
     }
 
     /// What the pages of the tabs each folder of the pinned tabs of
-    /// `outline` holds say is unread, as `faces` have it: added up, and faded when every one of
-    /// those pages sleeps.
+    /// `outline` holds say is unread, as `faces` have it: added up.
     pub(super) fn folders_unread(
         &self,
         outline: &Outline,
         faces: &[TabFace],
-    ) -> HashMap<FolderId, UnreadMark> {
-        let marks: HashMap<TabId, UnreadMark> = faces
+    ) -> HashMap<FolderId, Unread> {
+        let marks: HashMap<TabId, Unread> = faces
             .iter()
-            .filter_map(|face| Some((face.id, face.unread_mark()?)))
+            .filter_map(|face| Some((face.id, face.unread?)))
             .collect();
         if marks.is_empty() {
             return HashMap::new();
@@ -218,14 +217,9 @@ impl Shell {
                 let OutlineRow::Folder { folder, .. } = row else {
                     return None;
                 };
-                let held: Vec<UnreadMark> = space
-                    .tabs_in_folder(folder.id())
-                    .iter()
-                    .filter_map(|tab| marks.get(tab).copied())
-                    .collect();
-                let unread = Unread::sum(held.iter().map(|mark| mark.unread))?;
-                let asleep = held.iter().all(|mark| mark.asleep);
-                Some((folder.id(), UnreadMark { unread, asleep }))
+                let held = space.tabs_in_folder(folder.id());
+                let unread = held.iter().filter_map(|tab| marks.get(tab).copied());
+                Some((folder.id(), Unread::sum(unread)?))
             })
             .collect()
     }

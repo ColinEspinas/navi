@@ -33,13 +33,14 @@ use crate::{
     shell::{Intent, IntentHandler},
     sidebar::{Fold, GLYPH, ROW_RADIUS, row},
     tab_drag::Row,
-    tab_face::{TabFace, UnreadMark},
+    tab_face::TabFace,
 };
 use browser_core::{
     FolderId, NEW_FOLDER, NEW_GROUP, OutlinePlace, OutlineRow, SpaceColor, SpaceIcon, TabId,
+    unread::Unread,
 };
 use fndn::{
-    ActiveTheme as _, Icon, IconName, TextField,
+    ActiveTheme as _, Icon, IconName, TextField, Tooltip,
     motion::{self, Present, Timing, faded},
     tokens,
 };
@@ -109,7 +110,7 @@ pub struct FolderFace {
     /// Its card is open, under its glyph.
     pub editing: bool,
     /// What the pages of the tabs it holds say is unread, all together.
-    pub unread: Option<UnreadMark>,
+    pub unread: Option<Unread>,
 }
 
 /// A row of the sidebar's list: a tab, at a level of the outline of its
@@ -186,7 +187,7 @@ pub struct Outline {
     /// The folder or group whose card is open.
     pub editing: Option<FolderId>,
     /// What the pages of the tabs each folder holds say is unread.
-    pub unread: HashMap<FolderId, UnreadMark>,
+    pub unread: HashMap<FolderId, Unread>,
 }
 
 impl Outline {
@@ -752,11 +753,11 @@ pub fn folder_row(
     let unread = folder
         .unread
         .filter(|_| renaming.is_none() && !folder.open && fold.copy() > 0. && shown == 0.)
-        .map(|mark| {
+        .map(|unread| {
             div()
                 .flex_none()
                 .opacity(fold.copy() * (1. - open))
-                .child(crate::tab_face::unread_end(mark, cx))
+                .child(crate::tab_face::unread_end(unread, cx))
         });
     let row = row(key("folder"), glyph, SharedString::default(), fold)
         .when(pressed_with_row, |row| {
@@ -812,7 +813,7 @@ pub fn folder_row(
                     })
                 })
         }
-        // Its name is on the row: no tooltip says it again.
+        // Its name is on the row: a tooltip only says what its count counts.
         None => row.when(!leaving, |row| {
             let toggle = {
                 let on_intent = on_intent.clone();
@@ -821,7 +822,16 @@ pub fn folder_row(
                 }
             };
             let under_menu = folder.under_menu;
-            row.on_click(toggle).map(|row| {
+            let told = folder
+                .unread
+                .filter(|_| !folder.open && !under_menu)
+                .map(crate::tab_face::unread_words)
+                .map(|unread| SharedString::from(format!("{} · {unread}", folder.name)));
+            row.when_some(told, |row, told| {
+                row.tooltip(move |_, cx| Tooltip::build(told.clone(), None, cx))
+            })
+            .on_click(toggle)
+            .map(|row| {
                 context_menu::asking(row, under_menu, move |at, window, cx| {
                     on_intent(Intent::Folder(FolderAsk::Menu(id, at)), window, cx)
                 })

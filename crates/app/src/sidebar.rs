@@ -2165,7 +2165,8 @@ fn tab_row(
     // button would, and steps aside as the close button comes. Without one,
     // the place stays, so the title does not move under the pointer.
     let close_folds = sound.is_some();
-    let title = tab.title.clone();
+    let title = tab.told();
+    let unread = if tab.unread.is_some() { 1. } else { 0. };
     // While a tab is carried nothing tells a title.
     let under_menu = tab.under_menu;
     let hinted = !under_menu && !drag.is_on();
@@ -2205,7 +2206,8 @@ fn tab_row(
         .text_color(mix(
             colors.ink_2,
             colors.ink,
-            active.max(beside).max(picked),
+            // Unread, its title stands out as a live folder's item does.
+            active.max(beside).max(picked).max(unread),
         ))
         .when(along < 1., |row| row.opacity(along))
         .map(|row| in_split(row, tab.split, cx))
@@ -2239,10 +2241,10 @@ fn tab_row(
                 div()
                     .relative()
                     .flex_none()
-                    .child(match tab.unread_mark() {
-                        Some(mark) => div()
+                    .child(match tab.unread {
+                        Some(unread) => div()
                             .opacity(resting)
-                            .child(crate::tab_face::unread_end(mark, cx))
+                            .child(crate::tab_face::unread_end(unread, cx))
                             .into_any_element(),
                         None => pin(resting, cx).into_any_element(),
                     })

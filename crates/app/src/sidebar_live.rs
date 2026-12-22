@@ -18,7 +18,7 @@ use crate::{
     sidebar_folders::{CARD_EDGE, FolderAbove, caret_end, folder_card, heading, indent},
     site_icons,
 };
-use browser_core::session::live_folders::LiveFolderId;
+use browser_core::{session::live_folders::LiveFolderId, unread::Unread};
 use fndn::{
     ActiveTheme as _, GlideList, Icon, IconName, Spinner, Tooltip,
     motion::{self, Present, Timing},
@@ -291,8 +291,8 @@ pub fn list(
 }
 
 /// What stands at the end of a folder's row: a spinner while its feed is
-/// fetched, a warning when it could not be read, the dot while it is closed
-/// with unread items.
+/// fetched, a warning when it could not be read, the count of its unread
+/// items while it is closed.
 fn folder_end(folder: &LiveFace, cx: &App) -> Option<AnyElement> {
     let colors = cx.theme().colors();
     let end = || {
@@ -329,7 +329,10 @@ fn folder_end(folder: &LiveFace, cx: &App) -> Option<AnyElement> {
                 .into_any_element(),
         );
     }
-    (!folder.open && folder.unread > 0).then(|| end().child(dot(cx)).into_any_element())
+    (!folder.open && folder.unread > 0).then(|| {
+        let count = u32::try_from(folder.unread).unwrap_or(u32::MAX);
+        crate::tab_face::unread_end(Unread::count(count), cx).into_any_element()
+    })
 }
 
 /// The unread dot, the one of a pinned tab whose page tells of something

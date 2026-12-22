@@ -194,8 +194,8 @@ version see the [README](../README.md); for how it is built, see
   JSON Feed `favicon` or `icon`), else the one its home page names in its
   head; a picture is then kept in the profile as a page's icon is. A click
   opens the post in a new tab of the space, at the end, and marks it read;
-  a middle click opens it behind. A closed folder shows a dot when it holds
-  unread posts.
+  a middle click opens it behind. A closed folder shows how many of
+  its posts are unread.
   Its menu: "Mark all as read", "Refresh", "Edit feed" (its name, address,
   how often it is fetched and how many posts it lists), "Delete". The feeds
   are fetched a few seconds after the window opens when they are due, and
@@ -316,15 +316,15 @@ version see the [README](../README.md); for how it is built, see
   be something else there: a year ("Dune (2021)"), a number in brackets in
   the middle of a title on other sites ("Untitled document (1) - Google
   Docs"), "(1/3)", "(007)", zero. A pinned tab's row shows the count at its
-  end, where the pin is, as fndn's sidebar rows show one (the close button
-  takes its place under the pointer), and its title without it; past 99 it
-  is "99+". A favorite's tile has it boxed in its top right corner. A closed
-  folder adds up what its tabs have, as a live folder shows a dot for its
-  unread posts. Something new with no number is that same dot, and in the
+  end, where the pin is, in a pill of the accent (the close button
+  takes its place under the pointer), and its title without it, in the first
+  ink; past 99 it is "99+", and the tooltip says it in full, "Inbox · 3
+  unread". A favorite's tile has the pill in its top right corner. A closed
+  folder adds up what its tabs have, as a live folder does its unread posts. Something new with no number is that same dot, and in the
   rail and the tab strip, where only the icon shows, a dot over its corner
   says there is something. A tab that is not pinned shows its title as it
   is, count and all. A tab asleep keeps the count its page told last,
-  faded as its icon is: no page is loaded to know more, so it is as of
+  in full colour though its icon is faded: no page is loaded to know more, so it is as of
   when the tab last slept, and a pinned tab closed back to its pinned
   address forgets it. Site settings turn it off for a site.
 - Web panels, as Vivaldi's and Edge's: a site kept at hand beside the
