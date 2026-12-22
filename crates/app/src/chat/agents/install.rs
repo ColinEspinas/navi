@@ -704,6 +704,33 @@ pub fn find_npm() -> Option<PathBuf> {
     }
 }
 
+/// Why the agent's program at `program` can't run: it is a script of npm's,
+/// and there is no Node.js to run it.
+pub fn lacks_node(program: &Path) -> Option<&'static str> {
+    // Before the user's shell said where its programs are, no telling.
+    if !crate::user_path::is_known() {
+        return None;
+    }
+    lacks_node_among(program, |names| process::find_program(names, &[]).is_some())
+}
+
+/// [`lacks_node`], `found` saying whether a program is there by one of its
+/// names.
+pub(super) fn lacks_node_among(
+    program: &Path,
+    found: impl Fn(&[&str]) -> bool,
+) -> Option<&'static str> {
+    let of_npm = program
+        .parent()
+        .is_some_and(|folder| folder.file_name().is_some_and(|name| name == ".bin"));
+    let names: &[&str] = if cfg!(windows) {
+        &["node.exe", "node.cmd"]
+    } else {
+        &["node"]
+    };
+    (of_npm && !found(names)).then_some(NEEDS_NODE)
+}
+
 /// The most of what a program wrote on its error output that is kept, in
 /// bytes.
 const ERRORS_KEPT: usize = 8192;
@@ -718,7 +745,7 @@ impl Run for System {
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
         // npm is a script that `node` runs, and runs it again.
-        crate::user_path::give(&mut command, crate::user_path::path());
+        crate::user_path::give(&mut command, &crate::user_path::path());
         for (name, value) in &launch.environment {
             command.env(name, value);
         }

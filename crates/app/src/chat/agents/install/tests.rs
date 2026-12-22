@@ -915,3 +915,12 @@ fn a_package_with_one_program_unnamed_runs_it_by_the_packages_name() {
     };
     assert_eq!(done.program.file_name().expect("a program"), bin);
 }
+
+#[test]
+fn an_agent_of_npms_does_not_run_without_node_and_another_does() {
+    let of_npm = Path::new("agents/claude-acp/0.1.0/node_modules/.bin/claude-agent-acp.cmd");
+    let own = Path::new("agents/opencode/2.6.6/opencode.exe");
+    assert_eq!(lacks_node_among(of_npm, |_| false), Some(NEEDS_NODE));
+    assert_eq!(lacks_node_among(of_npm, |_| true), None);
+    assert_eq!(lacks_node_among(own, |_| false), None);
+}

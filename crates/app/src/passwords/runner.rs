@@ -119,7 +119,7 @@ fn process_of(tool: &Path, command: &Command, input: bool) -> process::Command {
         .stderr(Stdio::piped());
     // A tool installed through npm is a script that `node` runs: it is
     // found on the same PATH as the tool.
-    user_path::give(&mut child, user_path::path());
+    user_path::give(&mut child, &user_path::path());
     for (name, secret) in &command.environment {
         child.env(name, secret.expose());
     }
@@ -324,7 +324,7 @@ fn find_tool(name: &str) -> Option<PathBuf> {
     } else {
         vec![name.to_string()]
     };
-    std::env::split_paths(paths)
+    std::env::split_paths(&paths)
         .flat_map(|folder| names.iter().map(move |name| folder.join(name)))
         .find(|path| path.is_file())
 }

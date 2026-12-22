@@ -138,7 +138,7 @@ pub struct Button {
     size: ButtonSize,
     shape: Shape,
     muted: bool,
-    shrinks: bool,
+    pub(super) shrinks: bool,
     disabled: bool,
     focused: bool,
     tab_stop: bool,
