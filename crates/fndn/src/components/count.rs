@@ -2,7 +2,8 @@
 //!
 //! One line that never shrinks: a large number widens the badge. Plain is
 //! the number in the second ink; boxed sits in a small inset box with a
-//! hairline. The number is given formatted, as "12" or "+3".
+//! hairline; solid is a pill filled with the accent, for what waits for the
+//! user. The number is given formatted, as "12" or "+3".
 
 use crate::{ActiveTheme as _, Elevated as _, elevation, tokens};
 use gpui::{
@@ -19,6 +20,9 @@ pub fn tabular_figures() -> FontFeatures {
     FontFeatures(TABULAR.clone())
 }
 
+/// How high a solid count is, and how wide with one figure: a disc.
+const SOLID_HEIGHT: f32 = 16.;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CountVariant {
     /// The number in the second ink, in the size around it.
@@ -26,6 +30,9 @@ pub enum CountVariant {
     Plain,
     /// The number in a small inset box.
     Boxed,
+    /// The number in a pill of the accent, [`SOLID_HEIGHT`] high whatever
+    /// the size: something waits for the user.
+    Solid,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -81,6 +88,16 @@ impl RenderOnce for Count {
                 .when(self.size == CountSize::Sm, |badge| {
                     badge.text_size(px(tokens::TEXT_XS))
                 })
+                .child(self.value),
+            CountVariant::Solid => badge
+                .min_w(px(SOLID_HEIGHT))
+                .h(px(SOLID_HEIGHT))
+                .px(px(tokens::SPACE_1))
+                .rounded_full()
+                .bg(colors.accent)
+                .text_color(colors.on_accent)
+                .text_size(px(tokens::TEXT_2XS))
+                .font_weight(FontWeight::SEMIBOLD)
                 .child(self.value),
             CountVariant::Boxed => {
                 let (height, inset) = match self.size {

@@ -179,6 +179,17 @@ The agent skills in `.claude/skills/` are the ones fndn names for design work
 (see `NOTICE`). Read `animate` and `choreograph` before adding motion, and
 `review-animations/STANDARDS.md` before calling it done.
 
+## A translucent window
+
+What is behind the window shows through its frame only, and `material.rs`
+in the app is all there is to it: what each window's background is made of,
+how much of the canvas covers it, and the colours that read on it. A part of
+the frame is drawn through `material::frame`, which gives everything in it
+those colours in place of the theme's (`fndn::toned`), so a component needs
+to know nothing of where it lies. What a view reads of them itself, before
+its elements are laid out, comes from `material::frame_colors`. What is
+drawn over a page goes through neither, and is filled with an opaque colour.
+
 ## Edges
 
 fndn edges a surface with a ring, a shadow spread by one pixel, and not with a

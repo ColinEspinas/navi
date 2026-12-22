@@ -274,6 +274,18 @@ pub const PLACES: &[Place] = &[
     },
     Place {
         section: Section::Appearance,
+        card: Some("Appearance"),
+        name: "Translucent window",
+        words: &[
+            "transparency",
+            "transparent",
+            "blur",
+            "frosted glass",
+            "tint",
+        ],
+    },
+    Place {
+        section: Section::Appearance,
         card: Some("Window"),
         name: "Layout",
         words: &["sidebar", "tabs on top", "vertical tabs", "top bar"],

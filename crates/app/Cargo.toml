@@ -78,6 +78,8 @@ windows = { version = "0.62", features = [
     "Foundation",
     "Security_Credentials_UI",
     "UI_Notifications",
+    # Whether the user wants transparency.
+    "UI_ViewManagement",
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",

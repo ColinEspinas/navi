@@ -35,7 +35,12 @@ impl Shell {
                     && keep
                 {
                     let name = self.folders.name.read(cx).text().to_string();
-                    self.session.rename_tab(naming.tab, &name);
+                    // Left as it was given, it is no name of the user's: the
+                    // tab goes on being called what its page is.
+                    let given = self.session.tab(naming.tab).map(|tab| tab.to_name());
+                    if given.as_ref() != Some(&name) {
+                        self.session.rename_tab(naming.tab, &name);
+                    }
                 }
             }
         }
@@ -43,7 +48,7 @@ impl Shell {
     }
 
     /// Has the user change the name of `tab`: its name, or what its page is
-    /// called, is in the field, all of it selected, and the page's title
+    /// called without its count, is in the field, all of it selected, and the page's title
     /// stands in an empty field for what a name of nothing gives back.
     pub(super) fn rename_tab(
         &mut self,
@@ -56,7 +61,7 @@ impl Shell {
             .session
             .tab(tab)
             .filter(|_| self.session.peeked_from(tab).is_none())
-            .map(|tab| (tab.label().to_string(), tab.title().to_string()))
+            .map(|tab| (tab.to_name(), tab.title().to_string()))
         else {
             return;
         };

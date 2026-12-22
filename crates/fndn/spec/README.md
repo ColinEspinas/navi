@@ -24,7 +24,8 @@ icon, its name to the SVG markup inside a 256 by 256 view box. The icons are
 Some icons here are not in fndn yet: `detective`, which stands for a
 private tab, `puzzle-piece`, for the extensions, `speaker-slash`, for a
 muted tab, `picture-in-picture`, for a video shown in a window of its
-own, `translate`, for translating a page, and `key`, for a passkey. Each is Phosphor's bold
+own, `translate`, for translating a page, `key`, for a passkey, and
+`rss`, for a live folder. Each is Phosphor's bold
 glyph of that name, as the others are, and goes when fndn has an icon for
 it: copying `iconPaths` over this file drops them, and the build then says
 where they were used.

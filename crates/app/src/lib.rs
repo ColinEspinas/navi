@@ -83,6 +83,7 @@ mod quitting;
 mod reader;
 mod restyle_panel;
 mod resuming;
+mod row_end;
 mod safe_mode;
 mod screen;
 mod search_suggestions;

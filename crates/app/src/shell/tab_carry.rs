@@ -122,8 +122,8 @@ impl Shell {
         let taken = tab_drag::taken(cx)?;
         let here = taken.window == window.window_handle().window_id();
         let moves = !self.mini.is_on() && self.browser.read(cx).moves_tabs(self.handle);
-        let tab = self.session.tab(taken.tab)?;
-        (here && moves && leaves(tab)).then_some(taken.tab)
+        let tab = self.session.tab(taken.tab()?)?;
+        (here && moves && leaves(tab)).then_some(taken.tab()?)
     }
 
     /// Where `pointer`, a point of this window, is on the screen, and what

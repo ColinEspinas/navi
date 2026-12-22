@@ -120,8 +120,17 @@ version see the [README](../README.md); for how it is built, see
   tabs, shows it whole: they are one card in fndn's inset, a shade lighter
   than the sidebar, with the corners of a card. In the rail, each folder at
   the top is such a card with the tabs it lists, the only mark there of what
-  it holds; the card comes as the sidebar folds. Folders cannot be dragged
-  yet.
+  it holds; the card comes as the sidebar folds. The rows stay where they are
+  then, as close to each other: only the cards are smaller, at the top and
+  bottom, so that no two touch. A folder is dragged
+  by its row, with all it holds: it closes as it is taken, so that a row
+  alone is carried, and opens again where it is let go. It goes between two
+  rows as a tab does, into an open folder too, or over the middle of a
+  folder, at its end; over a tab's middle it only goes past, and it never
+  goes among the rows of a split. Escape, or letting it go beside the
+  sidebar, leaves it where it was. A group is dragged the same way among the
+  tabs that are not pinned, never into another group. A folder is not taken
+  to another space, window or the favorites by dragging.
 - How folders and groups move: a folder or a group opens as one wipe down
   through what it holds, each row uncovered where it stays, and closes as
   the same wipe back up (200ms, fndn's ease-out-strong); its glyph turns
@@ -194,8 +203,8 @@ version see the [README](../README.md); for how it is built, see
   JSON Feed `favicon` or `icon`), else the one its home page names in its
   head; a picture is then kept in the profile as a page's icon is. A click
   opens the post in a new tab of the space, at the end, and marks it read;
-  a middle click opens it behind. A closed folder shows a dot when it holds
-  unread posts.
+  a middle click opens it behind. A closed folder shows how many of
+  its posts are unread.
   Its menu: "Mark all as read", "Refresh", "Edit feed" (its name, address,
   how often it is fetched and how many posts it lists), "Delete". The feeds
   are fetched a few seconds after the window opens when they are due, and
@@ -316,15 +325,15 @@ version see the [README](../README.md); for how it is built, see
   be something else there: a year ("Dune (2021)"), a number in brackets in
   the middle of a title on other sites ("Untitled document (1) - Google
   Docs"), "(1/3)", "(007)", zero. A pinned tab's row shows the count at its
-  end, where the pin is, as fndn's sidebar rows show one (the close button
-  takes its place under the pointer), and its title without it; past 99 it
-  is "99+". A favorite's tile has it boxed in its top right corner. A closed
-  folder adds up what its tabs have, as a live folder shows a dot for its
-  unread posts. Something new with no number is that same dot, and in the
+  end, where the pin is, in a pill of the accent (the close button
+  takes its place under the pointer), and its title without it, in the first
+  ink; past 99 it is "99+", and the tooltip says it in full, "Inbox · 3
+  unread". A favorite's tile has the pill in its top right corner. A closed
+  folder adds up what its tabs have, as a live folder does its unread posts. Something new with no number is that same dot, and in the
   rail and the tab strip, where only the icon shows, a dot over its corner
   says there is something. A tab that is not pinned shows its title as it
   is, count and all. A tab asleep keeps the count its page told last,
-  faded as its icon is: no page is loaded to know more, so it is as of
+  in full colour though its icon is faded: no page is loaded to know more, so it is as of
   when the tab last slept, and a pinned tab closed back to its pinned
   address forgets it. Site settings turn it off for a site.
 - Web panels, as Vivaldi's and Edge's: a site kept at hand beside the
@@ -1336,6 +1345,20 @@ and Navi's own is used.
   none of it can be had back.
 - Light and dark, following the system or the settings. Sites are told the
   same, so those with a dark version show it.
+- Translucent window, off by default (Settings → Appearance): what is
+  behind the window shows through its frame, blurred: the sidebar, the bar
+  at the top, the gutters, and the bars of the small windows and of the
+  installed apps. Pages, the browser's own among them, the command bar,
+  menus and popups stay opaque, and so does a sidebar or a bar that hides
+  and comes over the page. **Tint** says how much of the theme's colour
+  covers it: Clear, Balanced or Subtle. The frame's text and icons are
+  strengthened to read over any wallpaper (4.5:1 for text, 3:1 for icons),
+  in the themes of mods too, whose ink may ask for more tint. A window is
+  solid while it is not the active one, and while the system is asked for
+  less transparency ("Reduce transparency" on a Mac, "Transparency effects"
+  on Windows): the settings then say so. macOS, and Windows 11 22H2 or
+  later (Mica); on Windows it has not been tried since the tint can be
+  chosen.
 - Languages: sites are told the languages the user listed in their system,
   in their order, and answer in them where they can; spelling is checked in
   the same. A choice in the settings has every site told English instead,
@@ -1698,8 +1721,7 @@ macOS: see [architecture.md](architecture.md).
 
 ## Not built yet
 
-Not built yet: extensions on macOS; a layout's window material (blur),
-which is read but not drawn; asking macOS that it is the user before a
+Not built yet: extensions on macOS; asking macOS that it is the user before a
 password or a card number is shown; Linux.
 On macOS the menus are the system's own, as its users expect of every
 application; on Windows and Linux they are the browser's, as they are in

@@ -69,7 +69,8 @@ pub use keymap::{Chord, KeyChanges, KeyQuery, Keyboard, Keymap, NotGivable};
 pub use permissions::Permissions;
 pub use session::{
     Arrangement, Edge, FolderId, GridShares, JoinRefusal, NEW_FOLDER, NEW_GROUP, OutlinePlace,
-    OutlineRow, Placement, Session, Space, SpaceId, Split, Tab, TabId, TabIds, place_between,
+    OutlineRow, Placement, Session, Space, SpaceId, Split, Tab, TabId, TabIds, place_at_top,
+    place_between, rows_carrying,
 };
 pub use settings::Settings;
 pub use space::{SpaceColor, SpaceIcon, StorageId};
