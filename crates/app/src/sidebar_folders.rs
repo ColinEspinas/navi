@@ -630,6 +630,26 @@ pub fn onto_says(onto: Onto, shown: f32, fold: Fold, cx: &App) -> Option<AnyElem
     })
 }
 
+/// How far each row of a card is its first, and its last, from the share of
+/// its room each takes: as a folder closes, its own row becomes the last.
+pub fn card_ends(shares: &[f32]) -> Vec<[f32; 2]> {
+    let mut last = 1.;
+    let mut ends: Vec<[f32; 2]> = shares
+        .iter()
+        .rev()
+        .map(|share| {
+            let own = [0., last];
+            last = f32::min(last, 1. - share);
+            own
+        })
+        .collect();
+    ends.reverse();
+    if let Some(first) = ends.first_mut() {
+        first[0] = 1.;
+    }
+    ends
+}
+
 /// How far in a row at `depth` starts, as far as the sidebar is open.
 pub fn indent(level: f32, fold: Fold) -> f32 {
     LEVEL * level * fold.openness()
@@ -1028,6 +1048,14 @@ pub fn listed(tabs: &[TabFace], outline: &Outline) -> Vec<TabFace> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_closing_folder_becomes_the_last_row_of_its_card() {
+        assert_eq!(card_ends(&[1.]), [[1., 1.]]);
+        assert_eq!(card_ends(&[1., 1., 1.]), [[1., 0.], [0., 0.], [0., 1.]]);
+        // Half closed, it is half the last.
+        assert_eq!(card_ends(&[1., 0.5]), [[1., 0.5], [0., 1.]]);
+    }
 
     fn folder_item(id: u64, depth: usize) -> Item {
         Item::Folder(FolderFace {

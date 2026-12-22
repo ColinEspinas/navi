@@ -252,6 +252,9 @@ pub(crate) struct Fold {
     copy: f32,
     /// How wide the sidebar is once open.
     open_width: f32,
+    /// How far the row drawn is the first of a folder's card, and the last:
+    /// see [`Fold::in_card`].
+    ends: [f32; 2],
 }
 
 impl Fold {
@@ -260,6 +263,7 @@ impl Fold {
         openness: 1.,
         copy: 1.,
         open_width: WIDTH,
+        ends: [0.; 2],
     };
 
     /// How far it is open: 0 is the rail, 1 is open.
@@ -277,8 +281,21 @@ impl Fold {
         tokens::MOTION_ENTER_SHIFT * (1. - self.openness)
     }
 
-    /// How far inside its row what fills it stands, from the row's top and
-    /// bottom. In the rail the fills and the cards of folders stand apart;
+    /// The same for a row of a folder's card, as far as it is its first and
+    /// its last: `ends` are from 0 to 1.
+    pub(crate) fn in_card(self, ends: [f32; 2]) -> Self {
+        Self { ends, ..self }
+    }
+
+    /// How far inside the row drawn its fill stands, from its top and from
+    /// its bottom: at the ends of a card, inside the card. Any other row is
+    /// filled whole, as close to the next as when the sidebar is open.
+    pub(crate) fn fill_insets(self) -> [f32; 2] {
+        self.ends.map(|end| end * self.inset())
+    }
+
+    /// How far inside its rows a folder's card stands, from the top of the
+    /// first and the bottom of the last. In the rail the cards stand apart;
     /// the rows, which take the pointer, stay as they are.
     pub(crate) fn inset(self) -> f32 {
         FILL_INSET * (1. - self.openness)
@@ -549,6 +566,7 @@ impl RenderOnce for Sidebar {
             openness: motion::follow("sidebar-openness", open, Timing::MOVE, window, cx),
             copy: motion::follow("sidebar-copy", open, Timing::BASE, window, cx),
             open_width: width,
+            ends: [0.; 2],
         };
         // What the sidebar holds is as wide as the open sidebar's inside.
         let inside = width - 2. * PADDING;
@@ -989,6 +1007,13 @@ impl RenderOnce for Sidebar {
                 (row, end, shown.max(rail))
             })
             .collect();
+        // The rows at the ends of the cards of the rail.
+        let shares: Vec<f32> = drawn.iter().map(|(_, presence)| *presence).collect();
+        let mut card_ends = vec![[0.; 2]; tabs.len()];
+        for (first, last, _) in regions.iter().filter(|(.., depth)| *depth == 0) {
+            let ends = sidebar_folders::card_ends(&shares[*first..=*last]);
+            card_ends[*first..=*last].copy_from_slice(&ends);
+        }
         // Where the rows end, the one that opens a tab among them: the
         // sidebar's menu is asked for past it.
         let rows_end = tops
@@ -1107,8 +1132,7 @@ impl RenderOnce for Sidebar {
         let mut list = GlideList::new("tab-list", px(ROW_HEIGHT))
             .joined(GLIDE)
             .gap(px(ROW_GAP))
-            .radius(px(ROW_RADIUS))
-            .highlight_inset(px(fold.inset()));
+            .radius(px(ROW_RADIUS));
         for (row, (item, top)) in tabs.into_iter().zip(tops).enumerate() {
             // The hairline between the pinned tabs and the others.
             if let Some((_, share)) = rule.filter(|(ruled, _)| *ruled == row) {
@@ -1121,6 +1145,7 @@ impl RenderOnce for Sidebar {
                 }
             };
             let slot = key("tab-slot");
+            let fold = fold.in_card(card_ends[row]);
             let presence = item.presence;
             // How far from its place the row is, while a drag has the rows
             // travel to theirs, or while they travel to another folder.
@@ -1250,7 +1275,9 @@ impl RenderOnce for Sidebar {
             // The gap under a row is the row's for the pointer, as it is for
             // the highlight: from row to row, a card stays.
             let row = div().id(zone).h_full().on_hover(point).child(row);
-            list = list.row_present(slot, row, presence);
+            list = list
+                .row_present(slot, row, presence)
+                .highlight_within(fold.fill_insets().map(px));
         }
         // The cards of folders, each one shape behind the rows, so that no
         // two layers of a fill add up where rows meet or pass each other:
@@ -1434,7 +1461,6 @@ impl RenderOnce for Sidebar {
                 Block::NewTab => new_tab_row.take().map(|row| {
                     GlideList::new("new-tab-alone", px(ROW_HEIGHT))
                         .radius(px(ROW_RADIUS))
-                        .highlight_inset(px(fold.inset()))
                         .row("new-tab-slot", row)
                         .into_any_element()
                 }),
@@ -1874,7 +1900,7 @@ const ROW_GROUP: &str = "sidebar-row";
 
 /// What fills a row, its first child in [`row_on`]: `rest`, or `pressed`
 /// while the row is. It is a layer of its own, for the rail to have it
-/// smaller than the row (see [`Fold::inset`]). In a split it meets the
+/// smaller than the row at the ends of a card (see [`Fold::fill_insets`]). In a split it meets the
 /// fills of the rows next to it.
 pub(crate) fn row_fill(
     rest: gpui::Rgba,
@@ -1892,7 +1918,8 @@ pub(crate) fn row_fill(
 
 /// Puts `layer` where the fill of a row is, with its corners.
 fn in_row<T: Styled>(layer: T, end: Option<SplitEnd>, fold: Fold) -> T {
-    let inset = |outer: bool| px(if outer { fold.inset() } else { 0. });
+    let [top, bottom] = fold.fill_insets();
+    let inset = |outer: bool, inset: f32| px(if outer { inset } else { 0. });
     let corner = |outer: bool| px(if outer { ROW_RADIUS } else { 0. });
     let first = matches!(end, None | Some(SplitEnd::First));
     let last = matches!(end, None | Some(SplitEnd::Last));
@@ -1900,8 +1927,8 @@ fn in_row<T: Styled>(layer: T, end: Option<SplitEnd>, fold: Fold) -> T {
         .absolute()
         .left_0()
         .right_0()
-        .top(inset(first))
-        .bottom(inset(last))
+        .top(inset(first, top))
+        .bottom(inset(last, bottom))
         .rounded_t(corner(first))
         .rounded_b(corner(last))
 }

@@ -121,9 +121,8 @@ version see the [README](../README.md); for how it is built, see
   than the sidebar, with the corners of a card. In the rail, each folder at
   the top is such a card with the tabs it lists, the only mark there of what
   it holds; the card comes as the sidebar folds. The rows stay where they are
-  then: what fills them, cards, the current tab and the highlight, is 2px
-  smaller at the top and bottom, so that no two touch. Folders cannot be dragged
-  yet.
+  then, as close to each other: only the cards are smaller, at the top and
+  bottom, so that no two touch. Folders cannot be dragged yet.
 - How folders and groups move: a folder or a group opens as one wipe down
   through what it holds, each row uncovered where it stays, and closes as
   the same wipe back up (200ms, fndn's ease-out-strong); its glyph turns

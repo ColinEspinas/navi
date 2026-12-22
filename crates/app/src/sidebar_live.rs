@@ -17,7 +17,7 @@ use crate::{
     sidebar::{
         Fold, GLIDE, GLYPH, ROW_GAP, ROW_HEIGHT, ROW_RADIUS, indented, row_fill, row_on, row_ring,
     },
-    sidebar_folders::{CARD_EDGE, caret_end, folder_card, heading, indent},
+    sidebar_folders::{CARD_EDGE, card_ends, caret_end, folder_card, heading, indent},
     site_icons,
 };
 use browser_core::{session::live_folders::LiveFolderId, unread::Unread};
@@ -180,8 +180,7 @@ pub fn list(
     let mut list = GlideList::new("live-list", px(ROW_HEIGHT))
         .joined(GLIDE)
         .gap(px(ROW_GAP))
-        .radius(px(ROW_RADIUS))
-        .highlight_inset(px(fold.inset()));
+        .radius(px(ROW_RADIUS));
 
     let kept = window.use_keyed_state("live-kept", cx, |_, _| Kept::default());
     let pointed = kept
@@ -226,7 +225,16 @@ pub fn list(
         })
         .collect();
 
-    for row in rows {
+    // The rows at the ends of the cards.
+    let card_ends: Vec<[f32; 2]> = rows
+        .chunk_by(|a, b| a.item.key().folder() == b.item.key().folder())
+        .flat_map(|held| {
+            let shares: Vec<f32> = held.iter().map(|row| row.presence).collect();
+            card_ends(&shares)
+        })
+        .collect();
+    for (row, ends) in rows.into_iter().zip(card_ends) {
+        let fold = fold.in_card(ends);
         let Present {
             item,
             presence,
@@ -266,7 +274,9 @@ pub fn list(
                 });
             })
             .child(element);
-        list = list.row_present(key, element, presence);
+        list = list
+            .row_present(key, element, presence)
+            .highlight_within(fold.fill_insets().map(px));
     }
     let apart = motion::follow(
         "live-apart",

@@ -54,7 +54,6 @@ pub struct GlideList {
     row_height: Pixels,
     gap: Pixels,
     radius: Pixels,
-    highlight_inset: Pixels,
     max_height: Option<Pixels>,
     follows: Follows,
     on_point: Option<PointHandler>,
@@ -76,6 +75,9 @@ struct Row {
     rule: Option<f32>,
     /// A group label stands before the row, after its rule.
     label: Option<SharedString>,
+    /// How far inside the row the highlight stands, from its top and from
+    /// its bottom.
+    inset: [Pixels; 2],
     /// The pointer makes nothing of the row.
     unpointed: bool,
 }
@@ -117,6 +119,9 @@ struct Glide {
     on: Option<ElementId>,
     top: Follower,
     shown: Follower,
+    /// How far inside a row's place it stands, from its top and from its
+    /// bottom: it takes that of a row on the way to it.
+    inset: [Follower; 2],
     /// The share of a row's height the highlight has: that of its row, which
     /// may be arriving or leaving.
     height: f32,
@@ -144,7 +149,6 @@ impl GlideList {
             row_height,
             gap: px(0.),
             radius: px(tokens::RADIUS_CHIP),
-            highlight_inset: px(0.),
             max_height: None,
             follows: Follows::Pointer,
             on_point: None,
@@ -203,10 +207,13 @@ impl GlideList {
         self
     }
 
-    /// How far inside its row the highlight stands, from the row's top and
-    /// bottom. The row takes the pointer from edge to edge all the same.
-    pub fn highlight_inset(mut self, inset: Pixels) -> Self {
-        self.highlight_inset = inset;
+    /// How far inside the last row added the highlight stands, from the
+    /// row's top and from its bottom. The row takes the pointer from edge to
+    /// edge all the same.
+    pub fn highlight_within(mut self, inset: [Pixels; 2]) -> Self {
+        if let Some(row) = self.rows.last_mut() {
+            row.inset = inset;
+        }
         self
     }
 
@@ -243,6 +250,7 @@ impl GlideList {
             presence,
             rule,
             label: self.label_due.take(),
+            inset: [px(0.); 2],
             unpointed: false,
         });
         self
@@ -293,6 +301,7 @@ impl RenderOnce for GlideList {
             on: None,
             top: Follower::at(0.),
             shown: Follower::at(0.),
+            inset: [Follower::at(0.), Follower::at(0.)],
             height: 1.,
             drawn: false,
             scroll: ScrollHandle::new(),
@@ -361,17 +370,21 @@ impl RenderOnce for GlideList {
                         return None;
                     }
                     let from = other.origin + other.top.value() - origin;
+                    let inset = [other.inset[0].value(), other.inset[1].value()];
                     other.top.send(to - other.origin, travel);
+                    for (own, to) in other.inset.iter_mut().zip(self.rows[row].inset) {
+                        own.send(f32::from(to), travel);
+                    }
                     other.shown.send(1., Timing::BASE);
                     other.passing = true;
                     other.pointed = None;
                     other.leaving = None;
                     cx.notify();
-                    Some((from, shown))
+                    Some((from, shown, inset))
                 });
             }
         }
-        let (layer_top, layer_height, shown, moving) = glide.update(cx, |glide, _| {
+        let (layer_top, layer_height, inset, shown, moving) = glide.update(cx, |glide, _| {
             let target = match &self.follows {
                 Follows::Pointer => glide
                     .pointed
@@ -402,20 +415,38 @@ impl RenderOnce for GlideList {
                 Some(row) => {
                     let key = &self.rows[row].key;
                     let top = f32::from(tops[row]);
+                    let inset = self.rows[row].inset.map(f32::from);
                     glide.passing = false;
-                    if let Some((from, shown)) = taken {
+                    if let Some((from, shown, from_inset)) = taken {
                         // It comes from a joined list.
                         glide.top.jump(from);
                         glide.top.send(top, travel);
+                        for (own, (from, to)) in glide
+                            .inset
+                            .iter_mut()
+                            .zip(from_inset.into_iter().zip(inset))
+                        {
+                            own.jump(from);
+                            own.send(to, travel);
+                        }
                         glide.shown.jump(shown);
                     } else if glide.shown.target() == 0. {
                         // It appears: on its row, not from where it last was.
                         glide.top.jump(top);
+                        for (own, to) in glide.inset.iter_mut().zip(inset) {
+                            own.jump(to);
+                        }
                     } else if glide.on.as_ref() == Some(key) {
                         // Its row moved under it: it moves with the row.
                         glide.top.shift(top - glide.top.target());
+                        for (own, to) in glide.inset.iter_mut().zip(inset) {
+                            own.shift(to - own.target());
+                        }
                     } else {
                         glide.top.send(top, travel);
+                        for (own, to) in glide.inset.iter_mut().zip(inset) {
+                            own.send(to, travel);
+                        }
                     }
                     glide.on = Some(key.clone());
                     // A row that is leaving takes its highlight with it.
@@ -440,8 +471,11 @@ impl RenderOnce for GlideList {
             (
                 glide.top.value(),
                 glide.height,
+                [px(glide.inset[0].value()), px(glide.inset[1].value())],
                 glide.shown.value(),
-                glide.top.is_moving() || glide.shown.is_moving(),
+                glide.top.is_moving()
+                    || glide.inset.iter().any(Follower::is_moving)
+                    || glide.shown.is_moving(),
             )
         });
         if moving {
@@ -526,8 +560,8 @@ impl RenderOnce for GlideList {
                         .absolute()
                         .left_0()
                         .right_0()
-                        .top(px(layer_top) + self.highlight_inset * layer_height)
-                        .h((self.row_height - self.highlight_inset * 2.) * layer_height)
+                        .top(px(layer_top) + inset[0] * layer_height)
+                        .h((self.row_height - inset[0] - inset[1]) * layer_height)
                         .rounded(self.radius)
                         .bg(faded(color, shown)),
                 )
