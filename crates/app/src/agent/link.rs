@@ -217,7 +217,7 @@ mod platform {
     use std::{
         ffi::c_void,
         fs::File,
-        io,
+        io::{self, Read, Write},
         os::windows::{
             ffi::OsStrExt as _,
             io::{FromRawHandle as _, RawHandle},
@@ -225,8 +225,10 @@ mod platform {
         ptr,
         sync::{
             Arc,
-            atomic::{AtomicBool, Ordering},
+            atomic::{AtomicBool, AtomicUsize, Ordering},
         },
+        thread,
+        time::Duration,
     };
     use windows_sys::Win32::{
         Foundation::{
@@ -252,13 +254,70 @@ mod platform {
         },
     };
 
+    /// What a connection's thread and what cuts it know of each other.
+    #[derive(Default)]
+    struct Line {
+        /// Nothing more is read or written.
+        cut: AtomicBool,
+        /// The reads and writes under way.
+        under_way: AtomicUsize,
+    }
+
+    /// The browser's end of a connection, read or written until it is cut.
+    struct End {
+        file: File,
+        line: Arc<Line>,
+    }
+
+    impl End {
+        /// Reads or writes, unless the connection is cut. It is said to be
+        /// under way before the cut is looked at: whoever cuts either sees
+        /// it, or is seen.
+        fn unless_cut<T>(
+            &mut self,
+            work: impl FnOnce(&mut File) -> io::Result<T>,
+        ) -> io::Result<T> {
+            self.line.under_way.fetch_add(1, Ordering::SeqCst);
+            let result = if self.line.cut.load(Ordering::SeqCst) {
+                Err(io::ErrorKind::BrokenPipe.into())
+            } else {
+                work(&mut self.file)
+            };
+            self.line.under_way.fetch_sub(1, Ordering::SeqCst);
+            result
+        }
+    }
+
+    impl Read for End {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            self.unless_cut(|file| file.read(buffer))
+        }
+    }
+
+    impl Write for End {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.unless_cut(|file| file.write(bytes))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.unless_cut(|file| file.flush())
+        }
+    }
+
+    /// How often, and how many times, a read under way is told to give up.
+    const GIVE_UP_EVERY: Duration = Duration::from_millis(1);
+    const GIVE_UP_TIMES: u32 = 1000;
+
     /// What cuts a connection: a handle of its own to the pipe, which
     /// stays open however the connection ends.
-    pub struct Cut(isize);
+    pub struct Cut {
+        pipe: isize,
+        line: Arc<Line>,
+    }
 
     impl Cut {
         /// Holds another handle to `pipe`.
-        fn of(pipe: HANDLE) -> Option<Self> {
+        fn of(pipe: HANDLE, line: Arc<Line>) -> Option<Self> {
             let mut copy: HANDLE = ptr::null_mut();
             // SAFETY: the pipe is open; the copy is this Cut's, closed when
             // it is dropped.
@@ -273,17 +332,32 @@ mod platform {
                     DUPLICATE_SAME_ACCESS,
                 )
             };
-            (copied != 0).then_some(Self(copy as isize))
+            (copied != 0).then_some(Self {
+                pipe: copy as isize,
+                line,
+            })
         }
 
+        /// The system does one thing at a time on such a pipe: asked to
+        /// disconnect it while a read waits on it, it would wait for that
+        /// read, which only the client could end, and the browser with it.
+        /// So what is under way gives up first, and nothing more begins.
         pub fn cut(&self) {
-            // SAFETY: the handle is this Cut's, open until it is dropped.
-            unsafe {
-                // The client's end breaks at once, and the read waiting on
-                // this end gives up.
-                DisconnectNamedPipe(self.0 as HANDLE);
-                CancelIoEx(self.0 as HANDLE, ptr::null());
+            self.line.cut.store(true, Ordering::SeqCst);
+            for _ in 0..GIVE_UP_TIMES {
+                if self.line.under_way.load(Ordering::SeqCst) == 0 {
+                    // SAFETY: the handle is this Cut's, open until it is
+                    // dropped. The client's end breaks at once.
+                    unsafe { DisconnectNamedPipe(self.pipe as HANDLE) };
+                    return;
+                }
+                // Asked again each time: one said to be under way may not
+                // have reached the system yet.
+                // SAFETY: as above.
+                unsafe { CancelIoEx(self.pipe as HANDLE, ptr::null()) };
+                thread::sleep(GIVE_UP_EVERY);
             }
+            log::error!("a connection of an AI tool could not be cut");
         }
     }
 
@@ -291,7 +365,7 @@ mod platform {
         fn drop(&mut self) {
             // SAFETY: the handle is this Cut's.
             unsafe {
-                CloseHandle(self.0 as HANDLE);
+                CloseHandle(self.pipe as HANDLE);
             }
         }
     }
@@ -435,13 +509,15 @@ mod platform {
                                 // on, closed with the file.
                                 let file = unsafe { File::from_raw_handle(handle as RawHandle) };
                                 let Ok(reader) = file.try_clone() else { return };
-                                let Some(cut) = Cut::of(handle as HANDLE) else {
+                                let line = Arc::new(Line::default());
+                                let Some(cut) = Cut::of(handle as HANDLE, line.clone()) else {
                                     return;
                                 };
-                                serve(
-                                    Stream::new(Box::new(reader), Box::new(file)),
-                                    super::Cut(cut),
-                                );
+                                let end = |file| {
+                                    let line = line.clone();
+                                    Box::new(End { file, line })
+                                };
+                                serve(Stream::new(end(reader), end(file)), super::Cut(cut));
                             });
                     } else {
                         // SAFETY: the pipe is this thread's.
@@ -560,5 +636,34 @@ mod tests {
         // Once it stops, nothing listens there.
         std::thread::sleep(std::time::Duration::from_millis(100));
         assert!(connect(&endpoint).is_err());
+    }
+
+    #[test]
+    fn a_connection_that_waits_for_its_client_is_cut_at_once() {
+        const LONG: std::time::Duration = std::time::Duration::from_secs(10);
+        let profile = tempfile::tempdir().expect("a folder");
+        let endpoint = Endpoint::of(profile.path());
+        let (given, cuts) = mpsc::channel();
+        let (over, ended) = mpsc::channel();
+        let _listener = Listener::start(endpoint.clone(), move |mut stream, cut| {
+            let _ = given.send(cut);
+            while let Ok(Some(_)) = stream.read() {}
+            let _ = over.send(());
+        })
+        .expect("listening");
+        let mut client = connect(&endpoint).expect("connected");
+        let cut = cuts.recv_timeout(LONG).expect("a connection");
+        // The browser's end is in the middle of a read by now.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let (done, was_cut) = mpsc::channel();
+        std::thread::spawn(move || {
+            cut.cut();
+            let _ = done.send(());
+        });
+        was_cut
+            .recv_timeout(LONG)
+            .expect("cutting does not wait for the client");
+        ended.recv_timeout(LONG).expect("the read gave up");
+        assert!(!matches!(client.read(), Ok(Some(_))));
     }
 }
