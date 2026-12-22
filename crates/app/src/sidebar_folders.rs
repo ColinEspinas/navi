@@ -378,6 +378,55 @@ pub fn regions(rows: &[Row], depths: &[usize]) -> Vec<(usize, usize, usize)> {
         .collect()
 }
 
+/// The space between two folders that follow each other, past the gap
+/// between two rows: folded, each shows as a card, and two edges on one line
+/// would run into each other. It is there in the open sidebar too, for no
+/// row to move as the sidebar folds.
+pub const FOLDER_SPACE: f32 = 4.;
+
+/// How much a folder at the top stands right above the next row, going down
+/// a list: 1 after a folder and what it lists, 0 after another row, and
+/// between the two while rows come and go.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FolderAbove(f32);
+
+impl FolderAbove {
+    /// Passes a folder at the top, which takes `presence` of its room, and
+    /// says the space before it.
+    pub fn folder(&mut self, presence: f32) -> f32 {
+        let space = FOLDER_SPACE * presence * self.0;
+        self.0 = presence + (1. - presence) * self.0;
+        space
+    }
+
+    /// Passes another row at the top, which takes `presence` of its room.
+    pub fn row(&mut self, presence: f32) {
+        self.0 *= 1. - presence;
+    }
+}
+
+/// The space before each of the rows, given as its item and the share of
+/// its room it takes. The hairline after the pinned rows is space enough.
+pub fn spaces<'a>(rows: impl IntoIterator<Item = (&'a Item, f32)>) -> Vec<f32> {
+    let mut above = FolderAbove::default();
+    let mut was_pinned = None;
+    rows.into_iter()
+        .map(|(item, presence)| {
+            if was_pinned.replace(item.pinned()) != Some(item.pinned()) {
+                above = FolderAbove::default();
+            }
+            match item {
+                _ if item.depth() > 0 => 0.,
+                Item::Folder(_) => above.folder(presence),
+                Item::Tab { .. } | Item::Ghost { .. } => {
+                    above.row(presence);
+                    0.
+                }
+            }
+        })
+        .collect()
+}
+
 /// The innermost of `regions` that holds the row at `at`: the folder it is
 /// the row of, or the one it is in.
 pub fn innermost(regions: &[(usize, usize, usize)], at: usize) -> Option<(usize, usize)> {
@@ -1020,6 +1069,21 @@ mod tests {
             editing: false,
             unread: None,
         })
+    }
+
+    #[test]
+    fn folders_that_follow_each_other_stand_apart_as_rows_come_and_go() {
+        let mut above = FolderAbove::default();
+        assert_eq!(above.folder(1.), 0.);
+        assert_eq!(above.folder(1.), FOLDER_SPACE);
+        above.row(1.);
+        assert_eq!(above.folder(1.), 0.);
+        // A tab between two folders goes: the space comes as it does.
+        above.row(0.25);
+        assert_eq!(above.folder(1.), 0.75 * FOLDER_SPACE);
+        // A folder between two goes, and the two left are apart.
+        assert_eq!(above.folder(0.), 0.);
+        assert_eq!(above.folder(1.), FOLDER_SPACE);
     }
 
     #[test]

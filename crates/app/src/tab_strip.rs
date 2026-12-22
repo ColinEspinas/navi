@@ -316,6 +316,7 @@ impl RenderOnce for TabStrip {
             axis: Axis::Horizontal,
             scroll: scroll.clone(),
             groups: groups(pinned, order.len() - pinned, shared),
+            spaces: Vec::new(),
             others_from,
             link_positions,
             onto: Vec::new(),

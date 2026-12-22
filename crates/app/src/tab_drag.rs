@@ -102,6 +102,35 @@ pub struct Group {
     pub pitch: f32,
 }
 
+/// A space between two rows of a group, past what is between any two.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Space {
+    /// How far from the start of what is scrolled it starts.
+    pub along: f32,
+    pub room: f32,
+}
+
+/// Where something drawn `along` what is scrolled would be without the
+/// `spaces` before it, as the places of a [`Group`] are counted. In a space,
+/// it is where the space starts.
+fn without_spaces(spaces: &[Space], along: f32) -> f32 {
+    let before = |space: &Space| (along - space.along).clamp(0., space.room);
+    along - spaces.iter().map(before).sum::<f32>()
+}
+
+/// Where the row that would start `along` without the `spaces` is drawn:
+/// after the space before it.
+fn with_spaces(spaces: &[Space], along: f32) -> f32 {
+    spaces.iter().fold(along, |along, space| {
+        // Places are sums of the same lengths, added in another order.
+        if space.along <= along + 0.01 {
+            along + space.room
+        } else {
+            along
+        }
+    })
+}
+
 /// The rows of the tabs of a split, which follow each other in a list.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SplitRows {
@@ -131,6 +160,9 @@ pub struct Slots {
     /// The groups the rows are in, in the order of the rows. A group may
     /// have no row.
     pub groups: Vec<Group>,
+    /// The spaces between rows as they are drawn, in their order, which
+    /// the groups' places leave out.
+    pub spaces: Vec<Space>,
     /// The position among the tabs of the first row of the last group:
     /// where links that land first among its rows open.
     pub others_from: usize,
@@ -155,10 +187,17 @@ impl Slots {
     fn along(&self, corner: Point<Pixels>) -> f32 {
         let list = self.scroll.bounds();
         let scrolled = self.scroll.offset();
-        f32::from(match self.axis {
+        self.start_of(f32::from(match self.axis {
             Axis::Vertical => corner.y - list.top() - scrolled.y,
             Axis::Horizontal => corner.x - list.left() - scrolled.x,
-        })
+        }))
+    }
+
+    /// Where a tab drawn from `along` starts among the places of the
+    /// groups, by its middle.
+    fn start_of(&self, along: f32) -> f32 {
+        let half = self.groups.first().map_or(0., |group| group.pitch / 2.);
+        without_spaces(&self.spaces, along + half) - half
     }
 
     /// The position among the tabs at which the tab at `from` would land
@@ -199,10 +238,10 @@ impl Slots {
                 .map(|(group, _)| self.groups[group].pitch);
             if let Some(pitch) = onto {
                 // As far as its start would be, the pointer at its middle.
-                let along = f32::from(pointed) - pitch / 2.;
+                let along = without_spaces(&self.spaces, f32::from(pointed)) - pitch / 2.;
                 landing_or_onto(&self.groups, from, along, last)
             } else {
-                (landing_in(&self.groups, from, along), None)
+                (landing_in(&self.groups, from, self.start_of(along)), None)
             }
         })
     }
@@ -268,7 +307,8 @@ impl Slots {
             Axis::Vertical => pointer.y - list.top() - scrolled.y,
             Axis::Horizontal => pointer.x - list.left() - scrolled.x,
         };
-        let landing = link_landing_in(&self.groups, self.others_from, f32::from(along));
+        let along = without_spaces(&self.spaces, f32::from(along));
+        let landing = link_landing_in(&self.groups, self.others_from, along);
         let gap = landing.position - self.others_from;
         Some(LinkLanding {
             position: self
@@ -276,7 +316,7 @@ impl Slots {
                 .get(gap)
                 .copied()
                 .unwrap_or(landing.position),
-            ..landing
+            along: with_spaces(&self.spaces, landing.along),
         })
     }
 
@@ -1676,6 +1716,21 @@ mod tests {
         for (position, along) in [(0, 0.), (1, 38.), (2, 76.), (3, 198.), (4, 320.)] {
             assert_eq!(landing_in(&ROW, position, along), position);
         }
+    }
+
+    #[test]
+    fn places_leave_out_the_spaces_between_rows() {
+        // Rows 29 apart, with 4 more before the second and the fourth.
+        let space = |along| Space { along, room: 4. };
+        let spaces = [space(29.), space(91.)];
+        let drawn = [0., 33., 62., 95., 124.];
+        for (row, along) in drawn.into_iter().enumerate() {
+            let place = row as f32 * 29.;
+            assert_eq!(without_spaces(&spaces, along), place);
+            assert_eq!(with_spaces(&spaces, place), along);
+        }
+        // In a space, nothing advances.
+        assert_eq!(without_spaces(&spaces, 31.), 29.);
     }
 
     #[test]

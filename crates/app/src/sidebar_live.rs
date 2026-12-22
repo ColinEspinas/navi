@@ -15,7 +15,7 @@ use crate::{
     context_menu, row_end,
     shell::{Intent, IntentHandler},
     sidebar::{Fold, GLIDE, GLYPH, ROW_GAP, ROW_HEIGHT, ROW_RADIUS, row},
-    sidebar_folders::{CARD_EDGE, caret_end, folder_card, folder_glyph, heading, indent},
+    sidebar_folders::{CARD_EDGE, FolderAbove, caret_end, folder_card, heading, indent},
     site_icons,
 };
 use browser_core::session::live_folders::LiveFolderId;
@@ -187,11 +187,20 @@ pub fn list(
     // Where each row starts and ends: one that comes or goes takes its
     // share of a row, and of the gap after it.
     let mut end = 0.;
+    let mut above = FolderAbove::default();
+    let spaces: Vec<f32> = rows
+        .iter()
+        .map(|row| match row.item {
+            LiveRow::Folder(_) => above.folder(row.presence),
+            LiveRow::Item(..) => 0.,
+        })
+        .collect();
     let places: Vec<(f32, f32)> = rows
         .iter()
-        .map(|row| {
-            let top = end;
-            end += (ROW_HEIGHT + ROW_GAP) * row.presence;
+        .zip(&spaces)
+        .map(|(row, space)| {
+            let top = end + space;
+            end = top + (ROW_HEIGHT + ROW_GAP) * row.presence;
             (top, top + ROW_HEIGHT * row.presence)
         })
         .collect();
@@ -219,7 +228,7 @@ pub fn list(
         })
         .collect();
 
-    for row in rows {
+    for (row, space) in rows.into_iter().zip(spaces) {
         let Present {
             item,
             presence,
@@ -259,7 +268,7 @@ pub fn list(
                 });
             })
             .child(element);
-        list = list.row_present(key, element, presence);
+        list = list.space(px(space)).row_present(key, element, presence);
     }
     let under = tokens::SPACE_2 - CARD_EDGE;
     let most = (ROW_HEIGHT + ROW_GAP) * MOST_ROWS;
@@ -340,14 +349,8 @@ fn folder_row(
     let colors = cx.theme().colors();
     let id = folder.id;
     let key = |part: &'static str| ElementId::NamedInteger(part.into(), id.as_u64());
-    let open = motion::follow(
-        key("live-folder-open"),
-        if folder.open { 1. } else { 0. },
-        Timing::BASE,
-        window,
-        cx,
-    );
-    let glyph = folder_glyph(open, None, None, cx);
+    // Not a folder's glyph: what it lists comes by itself, from a feed.
+    let glyph = Icon::new(IconName::Rss).size(px(GLYPH)).color(colors.ink_2);
     let turn = motion::follow(
         key("live-folder-turn"),
         if folder.open { 1. } else { 0. },

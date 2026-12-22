@@ -229,6 +229,8 @@ struct Kept {
     previewed: bool,
     /// The row the pointer is on.
     pointed: Option<Row>,
+    /// The spaces between folders, as last drawn.
+    spaces: Vec<tab_drag::Space>,
 }
 
 /// An edge of the list of tabs: where the active tab went when it was
@@ -740,6 +742,7 @@ impl RenderOnce for Sidebar {
             axis: Axis::Vertical,
             scroll: scroll.clone(),
             groups: groups(pinned_rows, rows_in_order.len() - pinned_rows),
+            spaces: kept.read(cx).spaces.clone(),
             // Links that land first among the others open after every
             // pinned tab.
             others_from: pinned_tabs,
@@ -885,7 +888,10 @@ impl RenderOnce for Sidebar {
             .iter()
             .map(|row| (row.item.pinned(), row.presence))
             .collect();
-        let Rows { tops, rule } = rows(&drawn);
+        let Rows { mut tops, rule } = rows(&drawn);
+        let folder_spaces =
+            sidebar_folders::spaces(tabs.iter().map(|row| (&row.item, row.presence)));
+        space_out(&mut tops, &folder_spaces);
         // A tab that joined a folder or a group, or left one, travels to
         // its place and its level, and so do the rows that make room for
         // it: from where each settled before, among the rows that were
@@ -912,7 +918,22 @@ impl RenderOnce for Sidebar {
         };
         // A drag moves the rows itself where it lands them.
         let along_timing = level_timing.unless(drag.is_travelling());
-        let settled_tops = settled_places(&tabs, rule.map(|(row, _)| row));
+        let mut settled_tops = settled_places(&tabs, rule.map(|(row, _)| row));
+        let settled_spaces = sidebar_folders::spaces(tabs.iter().map(|row| {
+            let there = row.presence >= 1. || row.leaving;
+            (&row.item, if there { 1. } else { 0. })
+        }));
+        space_out(&mut settled_tops, &settled_spaces);
+        // Where a drag finds the rows, on the next frame.
+        let drawn_spaces: Vec<tab_drag::Space> = tops
+            .iter()
+            .zip(&folder_spaces)
+            .filter(|(_, room)| **room > 0.)
+            .map(|(top, room)| tab_drag::Space {
+                along: top - room,
+                room: *room,
+            })
+            .collect();
         // The frame the rows start or stop showing what letting the carried
         // tab go would make.
         let preview_turned = preview.is_some() != kept.read(cx).previewed;
@@ -1104,6 +1125,7 @@ impl RenderOnce for Sidebar {
             if let Some((_, share)) = rule.filter(|(ruled, _)| *ruled == row) {
                 list = list.rule_present(share);
             }
+            list = list.space(px(folder_spaces[row]));
             let key = |part: &'static str| match item.item.row() {
                 Row::Tab(tab) => ElementId::NamedInteger(part.into(), tab.as_u64()),
                 Row::Folder(folder) => {
@@ -1285,6 +1307,7 @@ impl RenderOnce for Sidebar {
         kept.update(cx, |kept, _| {
             kept.previewed = preview.is_some();
             kept.washed = washed;
+            kept.spaces = drawn_spaces;
             kept.places = places
                 .into_iter()
                 .zip(&leaving_rows)
@@ -1768,6 +1791,16 @@ fn rows(tabs: &[(bool, f32)]) -> Rows {
         })
         .collect();
     Rows { tops, rule }
+}
+
+/// Moves the rows that start at `tops` down by the space before each of
+/// them, and those before the rows above it.
+fn space_out(tops: &mut [f32], spaces: &[f32]) {
+    let mut moved = 0.;
+    for (top, space) in tops.iter_mut().zip(spaces) {
+        moved += space;
+        *top += moved;
+    }
 }
 
 /// Where each of `tabs` settles in the list, from its start: after the rows
