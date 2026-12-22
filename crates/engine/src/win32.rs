@@ -73,10 +73,14 @@ pub fn page_window(host: HostWindow, _page: PageId) -> WindowInfo {
         ..Default::default()
     }
     .set_as_child(sys::HWND(host_handle(host).cast()), &cef::Rect::default());
-    // Created hidden: the page is shown once it is laid out, so that a page
-    // opened in the background never flashes over the visible one.
+    // Asked to be hidden until the page is laid out. CEF shows a window in
+    // Chrome's style all the same: the engine hides it again once it is
+    // made. Not to be activated: CEF then shows it without giving it the
+    // keyboard, and takes that off the window again, which a press in the
+    // page activates as any other.
     WindowInfo {
         style: window.style & !WS_VISIBLE,
+        ex_style: WS_EX_NOACTIVATE,
         ..window
     }
 }

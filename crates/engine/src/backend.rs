@@ -87,6 +87,8 @@ pub enum Op {
     },
     /// Move a page, made already, to another window of the application.
     Move(PageId, HostWindow),
+    /// CEF is done making a page: see `on_after_created`.
+    Made(PageId),
     /// The pages to make the visible ones of a window, at their places
     /// from the left.
     Show(HostWindow, Vec<Option<PageId>>),
@@ -1198,6 +1200,18 @@ fn carry_out(op: Op) {
                 }
             }
             lay_out();
+        }
+        Op::Made(page) => {
+            let has_keyboard = state(|state| {
+                if let Some(entry) = state.pages.get_mut(&page) {
+                    entry.placed.take_if(|placed| *placed == Placement::Hidden);
+                }
+                state.keyboard == Some(page)
+            });
+            lay_out();
+            if has_keyboard {
+                carry_out(Op::FocusPage(page));
+            }
         }
         Op::Show(host, shown) => {
             let coming = state(|state| {
@@ -2584,7 +2598,10 @@ fn lay_out() {
                 // comes and goes when it is told to.
                 let above =
                     wanted.is_above() || page.placed.as_ref().is_some_and(Placement::is_above);
-                if awaited && !above {
+                // Nor does one that was never in view: it is replaced by
+                // none.
+                let never_seen = page.placed.is_none() && wanted == Placement::Hidden;
+                if awaited && !above && !never_seen {
                     return None;
                 }
                 page.placed = Some(wanted.clone());
@@ -2960,8 +2977,31 @@ wrap_focus_handler! {
         /// another page of the same window: that page has it again. A page
         /// of another window is not given it back, which would bring that
         /// window to the front again.
+        ///
+        /// A page out of sight has it only because CEF gives it to each page
+        /// it makes: the keyboard goes back where it was, and the
+        /// application hears nothing of it.
         fn on_got_focus(&self, _browser: Option<&mut Browser>) {
             let page = self.page;
+            if let Some(back) = state(|state| {
+                let host = state.pages.get(&page)?.host;
+                let in_view = |page| {
+                    state
+                        .arrangements
+                        .get(&host)
+                        .is_some_and(|arrangement| arrangement.has_in_view(page))
+                };
+                if in_view(page) {
+                    return None;
+                }
+                Some(match state.keyboard.filter(|keyboard| in_view(*keyboard)) {
+                    Some(keyboard) => Op::FocusPage(keyboard),
+                    None => Op::FocusHost(host),
+                })
+            }) {
+                log::debug!("{page:?} is out of sight and leaves the keyboard: {back:?}");
+                return ask(back);
+            }
             let (by_itself, give_back) = state(|state| {
                 let came_back = state.focused_last == Some(page);
                 state.focused_last = Some(page);
@@ -3253,6 +3293,12 @@ wrap_life_span_handler! {
                 return;
             };
             lay_out();
+            // CEF shows the window of a page in Chrome's style once this
+            // returns, whatever it was asked for: one made in the background
+            // would lie over the others at CEF's own size, unseen for it does
+            // not draw, and take the mouse. It is hidden again after that,
+            // and one the application gave the keyboard to takes it then.
+            ask(Op::Made(page));
             if scheme != ColorScheme::System {
                 prefer_scheme(&browser, scheme);
             }

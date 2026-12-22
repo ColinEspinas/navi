@@ -121,6 +121,12 @@ impl Arrangement {
         self.shown.contains(&Some(page))
     }
 
+    /// Whether `page` is one the user sees: a visible one, or the one
+    /// above them.
+    pub fn has_in_view(&self, page: PageId) -> bool {
+        self.shows(page) || self.above == Some(page)
+    }
+
     /// The page of `page` is gone: no place shows it any more. Says whether
     /// one did: the others are then to be placed again. The one that was
     /// beneath it, above all, is no longer inert.
@@ -521,6 +527,18 @@ mod tests {
         assert_eq!(arrangement.above, None);
         // A page that was nowhere in view changes nothing.
         assert!(!arrangement.forget(PageId(7)));
+    }
+
+    #[test]
+    fn the_visible_pages_and_the_one_above_are_in_view_and_no_other() {
+        let mut arrangement = split();
+        arrangement.above = Some(PageId(3));
+        for page in [PageId(1), PageId(2), PageId(3)] {
+            assert!(arrangement.has_in_view(page));
+        }
+        assert!(!arrangement.has_in_view(PageId(4)));
+        assert!(arrangement.forget(PageId(3)));
+        assert!(!arrangement.has_in_view(PageId(3)));
     }
 
     #[test]
