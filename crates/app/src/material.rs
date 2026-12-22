@@ -400,6 +400,9 @@ mod platform {
         core::BOOL,
     };
 
+    /// A height no window has, in the screen's own pixels.
+    const TALLER_THAN_ANY: i32 = 32_000;
+
     /// Gives the window Mica behind it, or takes it away, and says whether
     /// it has it now. Mica is tinted as the window is light or dark, which
     /// the browser says rather than the system: its theme can be either.
@@ -452,13 +455,13 @@ mod platform {
                 // The material is drawn under the window's frame, which
                 // covers the whole window while it is blurred: the window
                 // draws its content over it, and leaves it see-through
-                // where the material is to show.
-                let frame = if blurred { -1 } else { 0 };
+                // where the material is to show. It is laid from the bottom
+                // edge up: a frame that comes in from the top, or from all
+                // sides, has the system's own buttons drawn in it, which
+                // show through beside the ones the shell draws.
                 let margins = MARGINS {
-                    cxLeftWidth: frame,
-                    cxRightWidth: frame,
-                    cyTopHeight: frame,
-                    cyBottomHeight: frame,
+                    cyBottomHeight: if blurred { TALLER_THAN_ANY } else { 0 },
+                    ..MARGINS::default()
                 };
                 // SAFETY: as above.
                 if let Err(error) = unsafe { DwmExtendFrameIntoClientArea(hwnd, &margins) } {
