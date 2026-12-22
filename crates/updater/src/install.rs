@@ -508,10 +508,14 @@ impl Updates {
         // An exchange that fails puts everything back, so it is tried again
         // while a file is held, for as long as `patience` allows.
         let until = Instant::now() + patience;
+        // Listed once: each try is to bring every part of the version, and
+        // fails when one is no longer there to bring.
+        let exchanges = install.exchanges(&self.unpacked(version));
         let result = loop {
-            let result = install
-                .exchanges(&self.unpacked(version))
-                .and_then(|exchanges| exchange(&exchanges, &install.previous()));
+            let result = match &exchanges {
+                Ok(exchanges) => exchange(exchanges, &install.previous()),
+                Err(error) => Err(io::Error::new(error.kind(), error.to_string())),
+            };
             match result {
                 Err(error) if is_held(&error) && Instant::now() < until => {
                     log::debug!("a file of the installed version is still held: {error}");
@@ -591,8 +595,8 @@ fn extract(layout: Layout, archive: &Path, into: &Path) -> Result<(), String> {
 
 /// Puts each `new` part in its `place`, what was there being set aside in
 /// `previous`. All of it happens or none: when a part cannot be put in its
-/// place, those already there are taken out and what was set aside put
-/// back.
+/// place, those already there go back to the version they came from, for
+/// another try to find it whole, and what was set aside is put back.
 fn exchange(exchanges: &[(PathBuf, PathBuf)], previous: &Path) -> io::Result<()> {
     let _ = fs::remove_dir_all(previous);
     fs::create_dir_all(previous)?;
@@ -616,9 +620,14 @@ fn exchange(exchanges: &[(PathBuf, PathBuf)], previous: &Path) -> io::Result<()>
     if let Err(error) = &result {
         log::warn!("putting the installed version back: {error}");
         for (index, (place, aside)) in done.iter().enumerate().rev() {
-            // What came half way is set aside too, to be removed later.
             if place.symlink_metadata().is_ok() {
-                let _ = fs::rename(place, previous.join(format!("undone-{index}")));
+                let new = &exchanges[index].0;
+                let returned = new.symlink_metadata().is_err() && fs::rename(place, new).is_ok();
+                // A copy, or what came half way, is set aside too, to be
+                // removed later.
+                if !returned {
+                    let _ = fs::rename(place, previous.join(format!("undone-{index}")));
+                }
             }
             if let Some(aside) = aside {
                 let _ = fs::rename(aside, place);
@@ -909,6 +918,65 @@ mod tests {
         assert!(exchange(&exchanges, &install.previous()).is_err());
         assert_eq!(read(&install.place.join("navi.exe")), "old program");
         assert_eq!(read(&install.place.join("libcef.dll")), "old engine");
+    }
+
+    #[test]
+    fn a_version_tried_again_after_a_file_was_held_comes_whole() {
+        let folder = tempfile::tempdir().expect("folder");
+        let updates = updates(folder.path());
+        let install = installed(folder.path());
+        let digest = archive_of(
+            &updates,
+            NEW,
+            &[("libcef.dll", "new engine"), ("navi.exe", "new program")],
+        );
+        updates.unpack(NEW, &digest).expect("it unpacks");
+        let version = updates.unpacked(NEW);
+        let mut exchanges = install.exchanges(&version).expect("its parts");
+        exchanges.sort();
+        // The program cannot be set aside the first time: a folder that is
+        // not there stands for a file that is held.
+        let mut held = exchanges.clone();
+        held[1].0 = folder.path().join("nowhere/navi.exe");
+        assert!(exchange(&held, &install.previous()).is_err());
+        assert_eq!(read(&install.place.join("libcef.dll")), "old engine");
+        assert_eq!(read(&version.join("libcef.dll")), "new engine");
+
+        exchange(&exchanges, &install.previous()).expect("nothing is held now");
+        assert_eq!(read(&install.place.join("libcef.dll")), "new engine");
+        assert_eq!(read(&install.place.join("navi.exe")), "new program");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_program_held_for_a_moment_does_not_split_the_version() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let folder = tempfile::tempdir().expect("folder");
+        let updates = updates(folder.path());
+        let install = installed(folder.path());
+        let digest = archive_of(
+            &updates,
+            NEW,
+            &[("libcef.dll", "new engine"), ("navi.exe", "new program")],
+        );
+        updates.unpack(NEW, &digest).expect("it unpacks");
+        // Shared with no one, as the file of a program that runs.
+        let held = File::options()
+            .read(true)
+            .share_mode(0)
+            .open(install.place.join("navi.exe"))
+            .expect("held");
+        let letting_go = thread::spawn(move || {
+            thread::sleep(HELD_PAUSE * 2);
+            drop(held);
+        });
+        assert_eq!(
+            updates.install(&install, OLD, Duration::from_secs(20)),
+            Some(NEW)
+        );
+        letting_go.join().expect("let go");
+        assert_eq!(read(&install.place.join("libcef.dll")), "new engine");
+        assert_eq!(read(&install.place.join("navi.exe")), "new program");
     }
 
     #[test]
