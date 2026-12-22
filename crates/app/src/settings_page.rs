@@ -43,7 +43,7 @@ use browser_core::{
     links_from_apps::LinksFromApps,
     mods::Mods,
     recent_tabs::CtrlTab,
-    settings::{Appearance, Languages, Motion},
+    settings::{Appearance, Languages, Motion, Tint},
     site_settings::{SiteChoices, SiteSettings},
     sleep::SleepAfter,
 };
@@ -673,6 +673,7 @@ impl SettingsPage {
             "Reduced keeps fades and removes movement.",
             motion,
         ));
+        appearance_rows.extend(self.translucent_window(arranged, cx));
         let described = match layout.description() {
             "" => "Tabs in a sidebar or along the top. Mods can add more.",
             description => description,
@@ -693,6 +694,50 @@ impl SettingsPage {
             card(Group::new().title("Appearance"), appearance_rows),
             card(Group::new().title("Window"), window_rows),
         ]
+    }
+
+    /// The switch of the translucent window, as it is with the layout chosen,
+    /// and the tint over it while it is on. No row where the system has
+    /// nothing to show through.
+    fn translucent_window(&self, arranged: &Arranged, cx: &App) -> Vec<SettingRow> {
+        if !cfg!(any(windows, target_os = "macos")) {
+            return Vec::new();
+        }
+        let on = self.settings.is_translucent(arranged.look.material);
+        let reduced = crate::material::reduced(cx);
+        let hint = if on && reduced && cfg!(windows) {
+            "Solid while Transparency effects are off in the Windows settings."
+        } else if on && reduced {
+            "Solid while Reduce transparency is on in System Settings, Accessibility."
+        } else if on && cfg!(windows) && !crate::material::blurred(cx) {
+            "Needs Windows 11 22H2 or later."
+        } else {
+            "What is behind the window shows through, blurred, around the page."
+        };
+        let switch = self.change(|settings, on| settings.translucent = Some(on == 1));
+        let mut rows = vec![SettingRow::new(
+            "Translucent window",
+            hint,
+            Switch::new("translucent", on)
+                .disabled(on && reduced)
+                .on_change(move |on, window, cx| switch(usize::from(on), window, cx)),
+        )];
+        if on && !reduced {
+            let tint = Tint::ALL
+                .iter()
+                .fold(
+                    SegmentedControl::new("tint", position(&Tint::ALL, self.settings.tint)),
+                    |control, choice| control.option(choice.label()),
+                )
+                .shape(Shape::Rounded)
+                .on_change(self.change(|settings, choice| settings.tint = Tint::ALL[choice]));
+            rows.push(SettingRow::new(
+                "Tint",
+                "How much of the theme's color covers it.",
+                tint,
+            ));
+        }
+        rows
     }
 
     /// The row of an option of the layout chosen: a switch, a few choices

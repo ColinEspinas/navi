@@ -74,6 +74,37 @@ pub fn prefers_reduced_motion() -> bool {
     false
 }
 
+/// Whether the user asked their system for less transparency.
+#[cfg(windows)]
+pub fn prefers_reduced_transparency() -> bool {
+    use windows::UI::ViewManagement::UISettings;
+
+    // "Transparency effects", in the system's colours and in its
+    // accessibility settings. The system turns them off itself to save the
+    // battery.
+    UISettings::new()
+        .and_then(|settings| settings.AdvancedEffectsEnabled())
+        .is_ok_and(|enabled| !enabled)
+}
+
+/// Whether the user asked their system for less transparency.
+#[cfg(target_os = "macos")]
+pub fn prefers_reduced_transparency() -> bool {
+    use objc2::{class, msg_send, runtime::AnyObject};
+
+    // "Reduce transparency" in the system's accessibility settings.
+    // SAFETY: as for reduced motion.
+    unsafe {
+        let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+        !workspace.is_null() && msg_send![workspace, accessibilityDisplayShouldReduceTransparency]
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn prefers_reduced_transparency() -> bool {
+    false
+}
+
 /// Whether two fingers scrolled sideways go from one page to another, as
 /// the user set "Swipe between pages" in their trackpad's settings. A user
 /// who swipes with three fingers, or not at all, keeps two-finger scrolls

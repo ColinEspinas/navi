@@ -5266,7 +5266,11 @@ impl Render for Shell {
         // layout and the tabs ask for running.
         let arranged = self.browser.read(cx).layout().clone();
         self.follow_layout_views(&arranged, window, cx);
-        crate::material::follow(arranged.look.material, window, cx);
+        let settings = self.browser.read(cx).settings();
+        let tint = settings
+            .is_translucent(arranged.look.material)
+            .then_some(settings.tint);
+        crate::material::follow(tint, window, cx);
 
         // The keys are kept from the page while a tab is carried, and go
         // back to it once the tab is let go. The drag is GPUI's, which has
@@ -6307,6 +6311,10 @@ impl Render for Shell {
             Some(Hidden::Top) => (None, Some(top_bar.into_any_element())),
             None => (Some(top_bar), None),
         };
+        // What stays around the page is on the window's own background; what
+        // hides comes over the page, on an opaque one.
+        let top_bar = top_bar.map(|bar| crate::material::frame(bar, cx));
+        let sidebar = sidebar.map(|sidebar| crate::material::frame(sidebar, cx));
 
         // The page keeps a gutter on the sides the sidebar is not on.
         let canvas = crate::material::canvas(cx);
@@ -6428,7 +6436,7 @@ impl Render for Shell {
             // one that brings it.
             let top_strip = (hidden == Some(Hidden::Top))
                 .then(|| div().flex_none().h(px(Self::top_edge(window))).bg(canvas));
-            let page_column = |top_bar: Option<TopBar>| {
+            let page_column = |top_bar: Option<fndn::Toned>| {
                 div()
                     .flex()
                     .flex_col()

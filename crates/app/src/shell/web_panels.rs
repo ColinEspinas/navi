@@ -659,7 +659,7 @@ impl Shell {
             .web_panels
             .dragged
             .unwrap_or_else(|| self.browser.read(cx).settings().web_panels.width());
-        let colors = cx.theme().colors();
+        let colors = crate::material::frame_colors(cx);
         let shell = cx.weak_entity();
         let tab = page.page;
 
@@ -754,7 +754,7 @@ impl Shell {
                 tab,
                 message: div()
                     .text_size(px(tokens::TEXT_SM))
-                    .text_color(colors.ink_2)
+                    .text_color(cx.theme().colors().ink_2)
                     .child("This page didn't load.")
                     .into_any_element(),
                 notice: None,
@@ -803,7 +803,7 @@ impl Shell {
                         .overflow_hidden()
                         .w(px(width))
                         .h_full()
-                        .child(head)
+                        .child(crate::material::frame(head, cx))
                         .child(div().flex().flex_1().min_h_0().child(body)),
                 )
                 .into_any_element(),
@@ -888,7 +888,7 @@ impl Shell {
         }
         let shared = self.browser.read(cx);
         let panels = &shared.settings().web_panels;
-        let colors = cx.theme().colors();
+        let colors = crate::material::frame_colors(cx);
         let shell = cx.weak_entity();
         let under_menu = self.menu.is_some();
         let icons = shared.icons();
@@ -974,7 +974,7 @@ impl Shell {
         } else {
             (STRIP, 0.)
         };
-        div()
+        let strip = div()
             .track_focus(&self.strip_focus)
             .flex()
             .flex_col()
@@ -987,8 +987,8 @@ impl Shell {
             .bg(crate::material::canvas(cx))
             .children(notes)
             .children(tiles)
-            .children(add)
-            .into_any_element()
+            .children(add);
+        crate::material::frame(strip, cx).into_any_element()
     }
 }
 

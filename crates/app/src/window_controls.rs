@@ -8,10 +8,7 @@
 //! A Mac draws its own, at the left of the window's top edge: there the
 //! shell draws none and keeps their room free, see [`leading_room`].
 
-use fndn::{
-    ActiveTheme as _,
-    motion::{self, faded, mix},
-};
+use fndn::motion::{self, faded, mix};
 use gpui::{
     App, Div, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
     ParentElement as _, Pixels, Point, Rgba, StatefulInteractiveElement as _, Styled as _, Window,
@@ -93,7 +90,7 @@ pub fn window_controls(window: &mut Window, cx: &mut App) -> impl IntoElement + 
     if system_draws_them() {
         return div().flex_none();
     }
-    let colors = cx.theme().colors();
+    let colors = crate::material::frame_colors(cx);
     let maximize = if window.is_maximized() {
         RESTORE
     } else {
@@ -134,7 +131,7 @@ impl Control {
         window: &mut Window,
         cx: &mut App,
     ) -> impl IntoElement + use<> {
-        let resting_glyph = cx.theme().colors().ink_2;
+        let resting_glyph = crate::material::frame_colors(cx).ink_2;
         let (hovered, on_hover) = motion::hover((id, 0usize), window, cx);
         div()
             .id(id)

@@ -483,7 +483,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let colors = cx.theme().colors();
+        let colors = crate::material::frame_colors(cx);
         let shared = self.browser.read(cx);
         let in_view = self.session.active();
         let title = in_view

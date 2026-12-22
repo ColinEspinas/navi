@@ -212,8 +212,8 @@ fn tile(
     );
     let (hovered, on_hover) = motion::hover(face.key("favorite-hover"), window, cx);
     let fill = mix(
-        mix(colors.surface, colors.inset, hovered),
-        colors.hover_2,
+        crate::material::tile(hovered, cx),
+        crate::material::chosen(cx),
         active,
     );
     let title = face.title.clone();

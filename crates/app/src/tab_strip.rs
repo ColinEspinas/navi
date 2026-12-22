@@ -223,7 +223,6 @@ pub fn moved(before: &[TabId], after: &[TabId], tab: TabId) -> bool {
 
 impl RenderOnce for TabStrip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let colors = cx.theme().colors();
         let Self {
             tabs,
             favorites,
@@ -412,7 +411,7 @@ impl RenderOnce for TabStrip {
                     // The strip lies on the window's chrome, where a field's
                     // fill does not show: the pill takes the fill of the
                     // current item, as the sidebar's active tab does.
-                    .bg(colors.hover_2)
+                    .bg(crate::material::chosen(cx))
             }))
             .children(placed.into_iter().map(|(mut tab, width, offset)| {
                 // A tab picked with others, carried, takes them along.

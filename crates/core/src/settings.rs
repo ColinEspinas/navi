@@ -6,7 +6,7 @@
 use crate::archive::ArchiveAfter;
 use crate::clearing::ClearOnQuit;
 use crate::dns::SecureDns;
-use crate::layouts::{self, Arranged, OptionValue, OptionValues, WindowLayout};
+use crate::layouts::{self, Arranged, Material, OptionValue, OptionValues, WindowLayout};
 use crate::links_from_apps::LinksFromApps;
 use crate::mods::{Mods, Switched};
 use crate::passwords::LoginOrigin;
@@ -36,6 +36,12 @@ pub struct Settings {
     /// none for its own. A theme no mod gives any more leaves the browser
     /// with its own colours, and is taken again if a mod gives it again.
     pub theme: Option<String>,
+    /// Whether what is behind the window shows through its frame, blurred:
+    /// as the window's layout asks until the user says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub translucent: Option<bool>,
+    /// How much of the theme's colour covers it then.
+    pub tint: Tint,
     pub motion: Motion,
     /// How long an awake tab may go unseen before it is put to sleep.
     pub sleep_tabs_after: SleepAfter,
@@ -209,6 +215,8 @@ impl Default for Settings {
         Self {
             appearance: Appearance::default(),
             theme: None,
+            translucent: None,
+            tint: Tint::default(),
             motion: Motion::default(),
             sleep_tabs_after: SleepAfter::default(),
             picture_in_picture_on_leave: false,
@@ -333,6 +341,12 @@ fn one_password_place<'de, D: serde::Deserializer<'de>>(
 }
 
 impl Settings {
+    /// Whether the window is translucent, in a layout that asks for
+    /// `material`: the user's word goes over the layout's.
+    pub fn is_translucent(&self, material: Option<Material>) -> bool {
+        self.translucent.unwrap_or(material == Some(Material::Blur))
+    }
+
     /// The values the user gave the options of `layout`. One they never
     /// set is missing, and takes its default.
     pub fn layout_values(&self, layout: &WindowLayout) -> OptionValues {
@@ -820,6 +834,31 @@ impl Languages {
     }
 }
 
+/// How much of the theme's colour covers what shows through a translucent
+/// window. None goes without: text is to read over any wallpaper.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Tint {
+    /// The most of what is behind.
+    Clear,
+    #[default]
+    Balanced,
+    /// A hint of it.
+    Subtle,
+}
+
+impl Tint {
+    pub const ALL: [Tint; 3] = [Tint::Clear, Tint::Balanced, Tint::Subtle];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Tint::Clear => "Clear",
+            Tint::Balanced => "Balanced",
+            Tint::Subtle => "Subtle",
+        }
+    }
+}
+
 /// How much the shell moves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -1045,8 +1084,24 @@ mod tests {
     }
 
     #[test]
+    fn the_window_is_as_its_layout_asks_until_the_user_says() {
+        let (plain, blurred) = (None, Some(Material::Blur));
+        let mut settings = Settings::default();
+        assert!(!settings.is_translucent(plain), "off by default");
+        assert!(!settings.is_translucent(Some(Material::Solid)));
+        assert!(settings.is_translucent(blurred));
+        settings.translucent = Some(true);
+        assert!(settings.is_translucent(plain));
+        assert!(settings.is_translucent(Some(Material::Solid)));
+        settings.translucent = Some(false);
+        assert!(!settings.is_translucent(blurred));
+    }
+
+    #[test]
     fn settings_come_back_as_they_were_saved() {
         let mut settings = Settings {
+            translucent: Some(true),
+            tint: Tint::Clear,
             motion: Motion::Reduced,
             layout: "layouts/sidebar-right".into(),
             sidebar_width: Some(300),
