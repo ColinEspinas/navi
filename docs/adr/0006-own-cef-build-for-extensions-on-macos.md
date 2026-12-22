@@ -293,10 +293,8 @@ commit); nothing is sent to CEF's own repository until the user says so.
 
 ## The patch for printing
 
-Written on 2026-12-22 and in the fork's `navi-8127`; on macOS from the release
-`navi-158.0.7-5`. What it changes most is on Windows, whose archive is still to
-be built with it: until `cef.lock.json` names one, the dialog holds up the
-browser there.
+Written on 2026-12-22 and in the fork's `navi-8127`; on macOS and on Windows,
+where it changes the most, from the release `navi-158.0.7-5`.
 
 Printing opens the system's own dialog, and not Chrome's preview: the engine
 starts Chromium with `--disable-print-preview`, which needs no patch. On Windows, Chromium opened it on the
