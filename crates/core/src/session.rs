@@ -258,6 +258,16 @@ impl Tab {
         self.name.as_deref().unwrap_or_else(|| self.title())
     }
 
+    /// What the user starts from to name the tab: its name, or what its page
+    /// is called without the count of what is unread, which is no part of a
+    /// name: it would stay once read.
+    pub fn to_name(&self) -> String {
+        match &self.name {
+            Some(name) => name.clone(),
+            None => crate::unread::unmarked(self.title(), address::site_of(&self.url)),
+        }
+    }
+
     /// Whether the user pinned the tab, to keep it: it stands before the
     /// tabs that are not pinned, and comes back at every start.
     /// A private tab leaves nothing behind: the session does not keep it,
@@ -3329,6 +3339,23 @@ mod tests {
         let back = session.reopen_closed().expect("it was closed");
         assert_eq!(urls(&session), ["a", "b", "c", "d"]);
         assert!(session.tab(back).is_some_and(Tab::is_pinned));
+    }
+
+    #[test]
+    fn a_tab_is_named_from_its_title_without_what_is_unread() {
+        let mut session = Session::new();
+        let tab = session.open("https://chat.example/", Placement::End, false);
+        session.update(tab, PageUpdate::Title("(3) Harbour chat".into()));
+        assert_eq!(
+            session.tab(tab).map(Tab::to_name).as_deref(),
+            Some("Harbour chat")
+        );
+        // A name is the user's, whatever is in it.
+        session.rename_tab(tab, "(3) boats");
+        assert_eq!(
+            session.tab(tab).map(Tab::to_name).as_deref(),
+            Some("(3) boats")
+        );
     }
 
     #[test]

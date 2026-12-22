@@ -64,8 +64,6 @@ pub struct GlideList {
     rule_due: Option<Option<f32>>,
     /// The next row added has this group label before it.
     label_due: Option<SharedString>,
-    /// The next row added stands this much further from the one before it.
-    space_due: Pixels,
     rule_bleed: Pixels,
 }
 
@@ -77,8 +75,6 @@ struct Row {
     rule: Option<f32>,
     /// A group label stands before the row, after its rule.
     label: Option<SharedString>,
-    /// The space before the row, past the gap: after its rule and label.
-    space: Pixels,
     /// The pointer makes nothing of the row.
     unpointed: bool,
 }
@@ -153,7 +149,6 @@ impl GlideList {
             joined: None,
             rule_due: None,
             label_due: None,
-            space_due: px(0.),
             rule_bleed: px(0.),
         }
     }
@@ -171,13 +166,6 @@ impl GlideList {
     /// row: positions do not count it, and the highlight passes over it.
     pub fn label(mut self, text: impl Into<SharedString>) -> Self {
         self.label_due = Some(text.into());
-        self
-    }
-
-    /// Puts `space` before the next row added, on top of the gap. The
-    /// highlight passes over it.
-    pub fn space(mut self, space: Pixels) -> Self {
-        self.space_due = space;
         self
     }
 
@@ -246,7 +234,6 @@ impl GlideList {
             presence,
             rule,
             label: self.label_due.take(),
-            space: std::mem::take(&mut self.space_due),
             unpointed: false,
         });
         self
@@ -321,7 +308,6 @@ impl RenderOnce for GlideList {
                 if row.label.is_some() {
                     top += px(LABEL_HEIGHT) * row.presence;
                 }
-                top += row.space;
                 let own = top;
                 top += pitch * row.presence;
                 own
@@ -571,7 +557,6 @@ impl RenderOnce for GlideList {
                 let slot = div()
                     .id(row.key)
                     .flex_none()
-                    .mt(row.space)
                     .h(pitch * row.presence)
                     .when(row.presence < 1., |slot| {
                         slot.overflow_hidden().opacity(row.presence)

@@ -379,65 +379,6 @@ pub fn regions(rows: &[Row], depths: &[usize]) -> Vec<(usize, usize, usize)> {
         .collect()
 }
 
-/// The space on each side of a folder at the top, past the gap between two
-/// rows, whatever is next to it: folded, a folder shows as a card, whose
-/// edge would run into that of the next. It is there in the open sidebar
-/// too, for no row to move as the sidebar folds.
-pub const FOLDER_SPACE: f32 = 4.;
-
-/// What stands right above the next row at the top, going down a list: how
-/// much a folder, with what it lists, and how much another row. One of them
-/// is 1 past the first row, and both are between as rows come and go.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Above {
-    folder: f32,
-    row: f32,
-}
-
-impl Above {
-    /// Passes a folder, which takes `presence` of its room, and says the
-    /// space before it.
-    pub fn folder(&mut self, presence: f32) -> f32 {
-        let space = FOLDER_SPACE * presence * (self.folder + self.row);
-        self.folder = presence + (1. - presence) * self.folder;
-        self.row *= 1. - presence;
-        space
-    }
-
-    /// Passes another row, which takes `presence` of its room, and says the
-    /// space before it.
-    pub fn row(&mut self, presence: f32) -> f32 {
-        let space = FOLDER_SPACE * presence * self.folder;
-        self.row = presence + (1. - presence) * self.row;
-        self.folder *= 1. - presence;
-        space
-    }
-}
-
-/// The space before each of the rows, given as its item and the share of
-/// its room it takes, and that before a row after them all. The hairline
-/// after the pinned rows is space enough.
-pub fn spaces<'a>(rows: impl IntoIterator<Item = (&'a Item, f32)>) -> (Vec<f32>, f32) {
-    let mut above = Above::default();
-    let mut was_pinned = None;
-    let spaces = rows
-        .into_iter()
-        .map(|(item, presence)| {
-            if was_pinned.replace(item.pinned()) != Some(item.pinned()) {
-                above = Above::default();
-            }
-            match item {
-                _ if item.depth() > 0 => 0.,
-                // The heading of a folder a carried tab would make stands
-                // as the folder will.
-                Item::Folder(_) | Item::Ghost { .. } => above.folder(presence),
-                Item::Tab { .. } => above.row(presence),
-            }
-        })
-        .collect();
-    (spaces, above.row(1.))
-}
-
 /// The innermost of `regions` that holds the row at `at`: the folder it is
 /// the row of, or the one it is in.
 pub fn innermost(regions: &[(usize, usize, usize)], at: usize) -> Option<(usize, usize)> {
@@ -1089,26 +1030,6 @@ mod tests {
             editing: false,
             unread: None,
         })
-    }
-
-    #[test]
-    fn a_folder_has_the_same_space_on_each_side_as_rows_come_and_go() {
-        const S: f32 = FOLDER_SPACE;
-        let mut above = Above::default();
-        // A folder first, another, two tabs, a folder.
-        assert_eq!(above.folder(1.), 0.);
-        assert_eq!(above.folder(1.), S);
-        assert_eq!(above.row(1.), S);
-        assert_eq!(above.row(1.), 0.);
-        assert_eq!(above.folder(1.), S);
-        // A tab between two folders goes, and its space with it.
-        assert_eq!(above.row(0.25), 0.25 * S);
-        assert_eq!(above.folder(1.), S);
-        // So does a folder between two tabs, and both its spaces.
-        let mut above = Above::default();
-        above.row(1.);
-        assert_eq!(above.folder(0.25), 0.25 * S);
-        assert_eq!(above.row(1.), 0.25 * S);
     }
 
     #[test]

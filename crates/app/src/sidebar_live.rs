@@ -15,7 +15,7 @@ use crate::{
     context_menu, row_end,
     shell::{Intent, IntentHandler},
     sidebar::{Fold, GLIDE, GLYPH, ROW_GAP, ROW_HEIGHT, ROW_RADIUS, row},
-    sidebar_folders::{Above, CARD_EDGE, caret_end, folder_card, heading, indent},
+    sidebar_folders::{CARD_EDGE, FolderAbove, caret_end, folder_card, heading, indent},
     site_icons,
 };
 use browser_core::{session::live_folders::LiveFolderId, unread::Unread};
@@ -187,7 +187,7 @@ pub fn list(
     // Where each row starts and ends: one that comes or goes takes its
     // share of a row, and of the gap after it.
     let mut end = 0.;
-    let mut above = Above::default();
+    let mut above = FolderAbove::default();
     let spaces: Vec<f32> = rows
         .iter()
         .map(|row| match row.item {
