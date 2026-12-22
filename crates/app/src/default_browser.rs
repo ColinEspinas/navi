@@ -155,7 +155,19 @@ mod platform {
         for (key, values) in registration(&program) {
             write(&key, &values).map_err(|code| format!("couldn't write {key} ({code})"))?;
         }
-        // The system's settings, at Navi's page among the browsers.
+        // On a thread of its own: while it opens them, the system hands
+        // the messages of the thread's windows out, and one that reached a
+        // window of the browser now, in the middle of a click, would end
+        // the browser.
+        std::thread::Builder::new()
+            .name("default-apps".into())
+            .spawn(show_settings)
+            .map(|_| ())
+            .map_err(|error| format!("couldn't open the system's settings: {error}"))
+    }
+
+    /// Opens the system's settings, at Navi's page among the browsers.
+    fn show_settings() {
         let page = wide("ms-settings:defaultapps?registeredAppUser=Navi");
         let verb = wide("open");
         // SAFETY: the strings end with a nul; the rest may be null.
@@ -169,7 +181,6 @@ mod platform {
                 SW_SHOWNORMAL,
             );
         }
-        Ok(())
     }
 
     /// Writes the text `values` of `key` under the user's keys, making it.
