@@ -67,7 +67,7 @@ pub use components::{
     dialog::{Dialog, DialogSize},
     empty_state::{EmptyState, EmptyStateAlign, EmptyStateSize},
     field::Field,
-    glide_list::GlideList,
+    glide_list::{GlideList, RowsCard},
     input_group::InputGroup,
     kbd::{Kbd, KbdVariant},
     menu::{Menu, MenuItem, MenuKey, MenuPanel, menu_key, step as menu_step, typed as menu_typed},

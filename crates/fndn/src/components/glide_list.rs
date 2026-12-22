@@ -41,6 +41,34 @@ use gpui::{
 };
 use std::rc::Rc;
 
+/// A card some rows of a list are shown on, behind them, from `top` to
+/// `bottom` of the list, `shown` of the way in, from 0 to 1. The rows reach
+/// its sides.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RowsCard {
+    pub top: f32,
+    pub bottom: f32,
+    pub shown: f32,
+}
+
+/// The corners, at the top and at the bottom, of a fill from `top` to
+/// `bottom` that has corners of `radius` by itself. On a card, it is square
+/// but where it reaches the card's own corners: rounded against the card's
+/// sides, it would leave a notch at each.
+fn corners_on(cards: &[RowsCard], top: f32, bottom: f32, radius: f32) -> (f32, f32) {
+    let on = |card: &&RowsCard| card.shown > 0. && card.top < bottom && top < card.bottom;
+    let corner = |from_end: f32, shown: f32| radius - from_end.clamp(0., radius) * shown;
+    cards
+        .iter()
+        .filter(on)
+        .fold((radius, radius), |(above, below), card| {
+            (
+                above.min(corner(top - card.top, card.shown)),
+                below.min(corner(card.bottom - bottom, card.shown)),
+            )
+        })
+}
+
 type PointHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
@@ -51,6 +79,7 @@ pub struct GlideList {
     gap: Pixels,
     radius: Pixels,
     max_height: Option<Pixels>,
+    cards: Vec<RowsCard>,
     follows: Follows,
     on_point: Option<PointHandler>,
     /// The next row added has a rule before it, which takes this share of
@@ -121,6 +150,7 @@ impl GlideList {
             gap: px(0.),
             radius: px(tokens::RADIUS_CHIP),
             max_height: None,
+            cards: Vec::new(),
             follows: Follows::Pointer,
             on_point: None,
             rule_due: None,
@@ -186,6 +216,13 @@ impl GlideList {
     /// The highlight's corners: those of the rows.
     pub fn radius(mut self, radius: Pixels) -> Self {
         self.radius = radius;
+        self
+    }
+
+    /// The cards behind the rows, which the caller draws: the highlight is
+    /// square on them but at their corners.
+    pub fn cards(mut self, cards: Vec<RowsCard>) -> Self {
+        self.cards = cards;
         self
     }
 
@@ -415,14 +452,22 @@ impl RenderOnce for GlideList {
                 }
             })
             .when(shown > 0., |list| {
+                let height = f32::from(self.row_height) * layer_height;
+                let (above, below) = corners_on(
+                    &self.cards,
+                    layer_top,
+                    layer_top + height,
+                    f32::from(self.radius),
+                );
                 list.child(
                     div()
                         .absolute()
                         .left_0()
                         .right_0()
                         .top(px(layer_top))
-                        .h(self.row_height * layer_height)
-                        .rounded(self.radius)
+                        .h(px(height))
+                        .rounded_t(px(above))
+                        .rounded_b(px(below))
                         .bg(faded(color, shown)),
                 )
             })
@@ -490,6 +535,26 @@ impl RenderOnce for GlideList {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fill_on_a_card_is_round_only_at_the_card_s_corners() {
+        let card = |shown| RowsCard {
+            top: 29.,
+            bottom: 29. + 86.,
+            shown,
+        };
+        let corners = |top: f32, shown| corners_on(&[card(shown)], top, top + 28., 6.);
+        // Its first row, one in its middle, its last.
+        assert_eq!(corners(29., 1.), (6., 0.));
+        assert_eq!(corners(58., 1.), (0., 0.));
+        assert_eq!(corners(87., 1.), (0., 6.));
+        // Off the card, before it and after it.
+        assert_eq!(corners(0., 1.), (6., 6.));
+        assert_eq!(corners(116., 1.), (6., 6.));
+        // The corners go as the card comes.
+        assert_eq!(corners(58., 0.5), (3., 3.));
+        assert_eq!(corners(58., 0.), (6., 6.));
+    }
 
     #[test]
     fn a_rule_keeps_the_same_space_on_each_side() {

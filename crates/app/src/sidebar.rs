@@ -60,7 +60,8 @@ use crate::{
 };
 use browser_core::{Command, Keymap, TabId, settings::Side};
 use fndn::{
-    ActiveTheme as _, Elevated as _, GlideList, Icon, IconName, Kbd, TextField, Tooltip, elevation,
+    ActiveTheme as _, Elevated as _, GlideList, Icon, IconName, Kbd, RowsCard, TextField, Tooltip,
+    elevation,
     motion::{self, Present, Timing, faded, mix},
     tokens,
 };
@@ -950,14 +951,35 @@ impl RenderOnce for Sidebar {
         let depths: Vec<usize> = places.iter().map(|(_, place)| place.depth).collect();
         let regions = sidebar_folders::regions(&row_keys, &depths);
         let pointed = kept.read(cx).pointed;
+        // While something is carried over the rows, no folder is shown.
+        let hovers = !drag.is_on() && links_over.is_none();
         let card_region = pointed
-            .filter(|_| !drag.is_on() && links_over.is_none())
+            .filter(|_| hovers)
             .and_then(|row| row_keys.iter().position(|each| *each == row))
             .and_then(|at| sidebar_folders::innermost(&regions, at));
         let carded = card_region
             .map(|(first, last)| (row_keys[first], row_keys[last]))
             .or_else(|| kept.read(cx).carded);
-        let card_fill = cx.theme().colors().inset;
+        let card_shown = motion::follow(
+            keyed("sidebar-card"),
+            if card_region.is_some() { 1. } else { 0. },
+            Timing::FAST,
+            window,
+            cx,
+        ) * fold.copy();
+        // The folders shown as cards: those of the rail, and the one under
+        // the pointer. Each its first row, its last, and how far it shows.
+        let carded_rows = carded.and_then(|(first, last)| {
+            let at = |row: Row| row_keys.iter().position(|each| *each == row);
+            Some((at(first)?, at(last)?, card_shown))
+        });
+        let cards: Vec<(usize, usize, f32)> = regions
+            .iter()
+            .filter(|(.., depth)| *depth == 0)
+            .map(|(first, last, _)| (*first, *last, 1. - fold.copy()))
+            .chain(carded_rows)
+            .filter(|(.., shown)| *shown > 0.)
+            .collect();
         // Where the rows end, the one that opens a tab among them: the
         // sidebar's menu is asked for past it.
         let rows_end = tops
@@ -1093,6 +1115,7 @@ impl RenderOnce for Sidebar {
             // travel to theirs, or while they travel to another folder.
             let this_row = item.item.row();
             let settled_top = settled_tops[row];
+            let corners = sidebar_folders::Corners::of(row, &cards);
             let depth = item.item.depth();
             // The carried tab's row is where the tab is held as the rows
             // start or stop showing what letting it go makes, and its place
@@ -1181,6 +1204,7 @@ impl RenderOnce for Sidebar {
                     let around = Around {
                         onto: is_onto,
                         mates,
+                        corners: corners.indented(sidebar_folders::indent(level, fold)),
                     };
                     let row = tab_row(tab, around, fold, &drag, on_intent.clone(), window, cx);
                     // A tab a folder holds is a level further in.
@@ -1197,7 +1221,7 @@ impl RenderOnce for Sidebar {
                     };
                     sidebar_folders::folder_row(
                         folder,
-                        level,
+                        sidebar_folders::Stand { level, corners },
                         fold,
                         is_onto,
                         on_intent.clone(),
@@ -1246,32 +1270,18 @@ impl RenderOnce for Sidebar {
             window,
             cx,
         );
-        let card_shown = motion::follow(
-            keyed("sidebar-card"),
-            if card_region.is_some() { 1. } else { 0. },
-            Timing::FAST,
-            window,
-            cx,
-        ) * fold.copy();
-        let cards: Vec<(f32, (f32, f32))> = regions
+        let cards: Vec<RowsCard> = cards
             .iter()
-            .filter(|(.., depth)| *depth == 0)
-            .filter_map(|(first, last, _)| span((row_keys[*first], row_keys[*last])))
-            .map(|at| (1. - fold.copy(), at))
-            .chain(carded.and_then(span).map(|at| (card_shown, at)))
+            .filter_map(|&(first, last, shown)| {
+                let (top, bottom) = span((row_keys[first], row_keys[last]))?;
+                Some(RowsCard { top, bottom, shown })
+            })
             .collect();
         let mut layers: Vec<AnyElement> = cards
             .iter()
-            .filter_map(|&(shown, (top, bottom))| {
-                sidebar_folders::card_layer(card_fill, shown, top, bottom)
-            })
+            .filter_map(|card| sidebar_folders::folder_card(*card, cx))
             .collect();
-        let edges: Vec<AnyElement> = cards
-            .iter()
-            .filter_map(|&(shown, (top, bottom))| {
-                sidebar_folders::card_edge(shown, top, bottom, cx)
-            })
-            .collect();
+        let list = list.cards(cards);
         layers.extend(washed.and_then(span).and_then(|(top, bottom)| {
             sidebar_folders::card_layer(sidebar_folders::wash_fill(cx), wash_shown, top, bottom)
         }));
@@ -1327,6 +1337,9 @@ impl RenderOnce for Sidebar {
                 // under the edges rather than at a line within.
                 .mx(px(-PADDING))
                 .px(px(PADDING))
+                // And to past the edge of a folder's card at its ends.
+                .my(px(-sidebar_folders::CARD_EDGE))
+                .py(px(sidebar_folders::CARD_EDGE))
                 .overflow_y_scroll()
                 .track_scroll(&scroll)
                 .relative()
@@ -1338,7 +1351,6 @@ impl RenderOnce for Sidebar {
                         .opacity(look.fade)
                         .children(layers)
                         .child(list)
-                        .children(edges)
                         .children(link_line),
                 )
                 // The row the keys go to is brought into view.
@@ -1374,7 +1386,7 @@ impl RenderOnce for Sidebar {
         );
 
         let mut live_folders =
-            sidebar_live::list(live_folders, fold, on_intent.clone(), window, cx);
+            sidebar_live::list(live_folders, fold, hovers, on_intent.clone(), window, cx);
 
         // Each part where the layout places it, once.
         let mut tools = Some(tools.into_any_element());
@@ -2035,6 +2047,7 @@ struct Around {
     onto: Onto,
     /// The tabs of its split, itself among them, when it is in one.
     mates: Option<Rc<Vec<TabFace>>>,
+    corners: sidebar_folders::Corners,
 }
 
 fn tab_row(
@@ -2050,7 +2063,11 @@ fn tab_row(
     let Present {
         item: tab, leaving, ..
     } = tab;
-    let Around { onto, mates } = around;
+    let Around {
+        onto,
+        mates,
+        corners,
+    } = around;
     let id = tab.id;
 
     // Each state of the row is a colour or an opacity that fades.
@@ -2169,6 +2186,7 @@ fn tab_row(
             active.max(beside).max(picked),
         ))
         .when(along < 1., |row| row.opacity(along))
+        .map(|row| corners.round(row))
         .map(|row| in_split(row, tab.split, cx))
         .when(tab.keyed, |row| {
             row.child(crate::sidebar_keys::ring(ROW_RADIUS, cx))

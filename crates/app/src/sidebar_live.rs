@@ -8,18 +8,19 @@
 //! and the item's title, with a dot at its end while it is unread. A closed
 //! folder with unread items has the dot too. A feed that could not be read
 //! puts a warning at the end of its folder's row, which says why under the
-//! pointer; one being fetched, a spinner.
+//! pointer; one being fetched, a spinner. As the other folders, one is shown
+//! as a card, itself and its items, under the pointer and in the rail.
 
 use crate::{
     context_menu, row_end,
     shell::{Intent, IntentHandler},
     sidebar::{Fold, GLYPH, ROW_GAP, ROW_HEIGHT, ROW_RADIUS, row},
-    sidebar_folders::{caret_end, folder_glyph, heading, indent},
+    sidebar_folders::{CARD_EDGE, Corners, caret_end, folder_card, folder_glyph, heading, indent},
     site_icons,
 };
 use browser_core::session::live_folders::LiveFolderId;
 use fndn::{
-    ActiveTheme as _, GlideList, Icon, IconName, Spinner, Tooltip,
+    ActiveTheme as _, GlideList, Icon, IconName, RowsCard, Spinner, Tooltip,
     motion::{self, Present, Timing},
 };
 use gpui::{
@@ -99,11 +100,44 @@ enum LiveRow {
     Item(LiveFolderId, LiveItemFace, bool),
 }
 
+impl LiveRow {
+    fn key(&self) -> RowKey {
+        match self {
+            LiveRow::Folder(folder) => RowKey::Folder(folder.id),
+            LiveRow::Item(folder, item, _) => RowKey::Item(*folder, item.id.clone()),
+        }
+    }
+}
+
 /// What stays the same of a row as it comes and goes.
 #[derive(Clone, PartialEq)]
 enum RowKey {
     Folder(LiveFolderId),
     Item(LiveFolderId, String),
+}
+
+impl RowKey {
+    fn folder(&self) -> LiveFolderId {
+        match self {
+            RowKey::Folder(folder) | RowKey::Item(folder, _) => *folder,
+        }
+    }
+}
+
+/// What the list keeps from one frame to the next.
+#[derive(Default)]
+struct Kept {
+    /// The row the pointer is on.
+    pointed: Option<RowKey>,
+    /// The folder last shown as a card, for it to fade in its place.
+    carded: Option<LiveFolderId>,
+}
+
+/// How a row is drawn among the others.
+#[derive(Clone, Copy)]
+struct Look {
+    leaving: bool,
+    corners: Corners,
 }
 
 /// A number of the item `item` of `folder`, for the ids of its parts.
@@ -114,10 +148,13 @@ fn item_number(folder: LiveFolderId, item: &str) -> u64 {
     hasher.finish()
 }
 
-/// The live folders' list, or nothing while the space has none.
+/// The live folders' list, or nothing while the space has none. The folder
+/// under the pointer is shown as a card, if the pointer `hovers`: not while
+/// it carries something.
 pub fn list(
     folders: Vec<LiveFace>,
     fold: Fold,
+    hovers: bool,
     on_intent: IntentHandler,
     window: &mut Window,
     cx: &mut App,
@@ -145,35 +182,115 @@ pub fn list(
     motion::as_one(&mut rows);
     let mut list = GlideList::new("live-list", px(ROW_HEIGHT))
         .gap(px(ROW_GAP))
-        .radius(px(ROW_RADIUS))
-        .max_height(px((ROW_HEIGHT + ROW_GAP) * MOST_ROWS));
-    for row in rows {
+        .radius(px(ROW_RADIUS));
+
+    let kept = window.use_keyed_state("live-kept", cx, |_, _| Kept::default());
+    let pointed = kept
+        .read(cx)
+        .pointed
+        .as_ref()
+        .filter(|key| hovers && rows.iter().any(|row| row.item.key() == **key))
+        .map(RowKey::folder);
+    let carded = pointed.or(kept.read(cx).carded);
+    kept.update(cx, |kept, _| kept.carded = carded);
+    let card_shown = motion::follow(
+        "live-card",
+        if pointed.is_some() { 1. } else { 0. },
+        Timing::FAST,
+        window,
+        cx,
+    ) * fold.copy();
+    // Where each row starts and ends: one that comes or goes takes its
+    // share of a row, and of the gap after it.
+    let mut end = 0.;
+    let places: Vec<(f32, f32)> = rows
+        .iter()
+        .map(|row| {
+            let top = end;
+            end += (ROW_HEIGHT + ROW_GAP) * row.presence;
+            (top, top + ROW_HEIGHT * row.presence)
+        })
+        .collect();
+    // Each folder shown as a card: its first row, its last, and how far.
+    let cards: Vec<(usize, usize, f32)> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| matches!(row.item, LiveRow::Folder(_)))
+        .filter_map(|(first, row)| {
+            let id = row.item.key().folder();
+            let held = rows[first..]
+                .iter()
+                .take_while(|row| row.item.key().folder() == id)
+                .count();
+            let hovered = if carded == Some(id) { card_shown } else { 0. };
+            let shown = hovered.max(1. - fold.copy());
+            (shown > 0.).then_some((first, first + held - 1, shown))
+        })
+        .collect();
+    let drawn: Vec<RowsCard> = cards
+        .iter()
+        .map(|&(first, last, shown)| RowsCard {
+            top: places[first].0,
+            bottom: places[last].1,
+            shown,
+        })
+        .collect();
+    let behind: Vec<AnyElement> = drawn
+        .iter()
+        .filter_map(|card| folder_card(*card, cx))
+        .collect();
+    list = list.cards(drawn);
+
+    for (at, row) in rows.into_iter().enumerate() {
         let Present {
             item,
             presence,
             leaving,
         } = row;
+        let row_key = item.key();
+        let look = Look {
+            leaving,
+            corners: Corners::of(at, &cards),
+        };
         let (key, element) = match item {
             LiveRow::Folder(folder) => (
                 ElementId::NamedInteger("live-folder-slot".into(), folder.id.as_u64()),
-                folder_row(folder, fold, leaving, on_intent.clone(), window, cx),
+                folder_row(folder, fold, look, on_intent.clone(), window, cx),
             ),
             LiveRow::Item(folder, item, under_menu) => (
                 ElementId::NamedInteger("live-item-slot".into(), item_number(folder, &item.id)),
-                item_row(
-                    folder,
-                    item,
-                    under_menu,
-                    fold,
-                    leaving,
-                    on_intent.clone(),
-                    cx,
-                ),
+                item_row(folder, item, under_menu, fold, look, on_intent.clone(), cx),
             ),
         };
+        let kept = kept.clone();
+        let element = div()
+            .id("live-zone")
+            .on_hover(move |hovered, _, cx| {
+                kept.update(cx, |kept, cx| {
+                    if *hovered {
+                        kept.pointed = Some(row_key.clone());
+                    } else if kept.pointed.as_ref() == Some(&row_key) {
+                        kept.pointed = None;
+                    }
+                    cx.notify();
+                });
+            })
+            .child(element);
         list = list.row_present(key, element, presence);
     }
-    Some(div().flex_none().child(list).into_any_element())
+    let most = (ROW_HEIGHT + ROW_GAP) * MOST_ROWS;
+    Some(
+        div()
+            .id("live-folders")
+            .flex_none()
+            // It clips the rows, and leaves its room to a card's edge.
+            .m(px(-CARD_EDGE))
+            .p(px(CARD_EDGE))
+            .max_h(px(most + 2. * CARD_EDGE))
+            .overflow_y_scroll()
+            .child(div().relative().children(behind).child(list))
+            .into_any_element(),
+    )
 }
 
 /// What stands at the end of a folder's row: a spinner while its feed is
@@ -227,7 +344,7 @@ fn dot(cx: &App) -> impl IntoElement {
 fn folder_row(
     folder: LiveFace,
     fold: Fold,
-    leaving: bool,
+    look: Look,
     on_intent: IntentHandler,
     window: &mut Window,
     cx: &mut App,
@@ -263,6 +380,7 @@ fn folder_row(
         SharedString::default(),
         fold,
     ))
+    .map(|row| look.corners.round(row))
     .child(heading(folder.name.clone(), fold, cx))
     .active(|row| row.bg(colors.hover_2))
     .when(folder.keyed, |row| {
@@ -270,7 +388,7 @@ fn folder_row(
     })
     .children(end.map(|end| div().flex_none().opacity(fold.copy()).child(end)))
     .child(caret_end(turn, fold, cx))
-    .when(!leaving, |row| {
+    .when(!look.leaving, |row| {
         let toggle = {
             let on_intent = on_intent.clone();
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -295,7 +413,7 @@ fn item_row(
     item: LiveItemFace,
     under_menu: bool,
     fold: Fold,
-    leaving: bool,
+    look: Look,
     on_intent: IntentHandler,
     cx: &mut App,
 ) -> AnyElement {
@@ -308,6 +426,7 @@ fn item_row(
     let unread = item.unread;
     let row = row(key("live-item"), icon, item.title.clone(), fold)
         .when(unread, row_end::ending)
+        .map(|row| look.corners.indented(indent(1., fold)).round(row))
         .font_weight(FontWeight::MEDIUM)
         // Read, the row is as quiet as a tab asleep; unread, it reads as
         // one that has something new.
@@ -319,7 +438,7 @@ fn item_row(
         .when(fold.copy() > 0. && unread, |row| {
             row.child(row_end::boxed().opacity(fold.copy()).child(dot(cx)))
         })
-        .when(!leaving, |row| {
+        .when(!look.leaving, |row| {
             let open = |go: bool| {
                 let on_intent = on_intent.clone();
                 let item = item.id.clone();

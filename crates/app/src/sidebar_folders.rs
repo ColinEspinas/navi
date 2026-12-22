@@ -39,13 +39,13 @@ use browser_core::{
     FolderId, NEW_FOLDER, NEW_GROUP, OutlinePlace, OutlineRow, SpaceColor, SpaceIcon, TabId,
 };
 use fndn::{
-    ActiveTheme as _, Icon, IconName, TextField,
+    ActiveTheme as _, Icon, IconName, RowsCard, TextField,
     motion::{self, Present, Timing, faded},
     tokens,
 };
 use gpui::{
     AnyElement, App, ClickEvent, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Point, SharedString, StatefulInteractiveElement as _, Styled as _,
+    ParentElement as _, Pixels, Point, SharedString, StatefulInteractiveElement as _, Styled,
     Transformation, Window, div, percentage, prelude::FluentBuilder as _, px, svg,
 };
 use std::collections::{HashMap, HashSet};
@@ -643,7 +643,7 @@ pub fn indent(level: f32, fold: Fold) -> f32 {
 /// changes its name. A click opens or closes it.
 pub fn folder_row(
     folder: Present<FolderFace>,
-    level: f32,
+    stand: Stand,
     fold: Fold,
     onto: Onto,
     on_intent: IntentHandler,
@@ -710,6 +710,7 @@ pub fn folder_row(
                 .child(crate::tab_face::unread_end(mark, cx))
         });
     let row = row(key("folder"), glyph, SharedString::default(), fold)
+        .map(|row| stand.corners.indented(indent(stand.level, fold)).round(row))
         .when(pressed_with_row, |row| {
             row.active(|row| row.bg(colors.hover_2))
         })
@@ -781,7 +782,7 @@ pub fn folder_row(
     };
     // A press on the row is not outside the folder's card.
     crate::space_bar::noted(
-        div().pl(px(indent(level, fold))).child(row),
+        div().pl(px(indent(stand.level, fold))).child(row),
         crate::space_bar::Trigger::FolderRow(id),
     )
     .into_any_element()
@@ -918,7 +919,7 @@ pub fn wash_fill(cx: &App) -> gpui::Rgba {
     faded(cx.theme().colors().accent, ONTO_TINT)
 }
 
-/// A folder shown as one card behind its rows, from `top` to `bottom` of
+/// A wash behind the rows of a folder, from `top` to `bottom` of
 /// the list, `shown` of the way in: one shape, so that no two layers of its
 /// fill add up where rows meet or pass each other. Its corners are those of
 /// the rows, which reach its edges.
@@ -937,27 +938,93 @@ pub fn card_layer(fill: gpui::Rgba, shown: f32, top: f32, bottom: f32) -> Option
     })
 }
 
-/// How much of the ink the edge of a folder's card is: faint, and told from
-/// the canvas in light as in dark, where fndn's line is the canvas's own
-/// grey or near it.
-const CARD_EDGE: f32 = 0.09;
+/// How much of the ink is in the edge of a folder's card: faint, and told
+/// from the canvas in light as in dark, where fndn's line is the canvas's
+/// own grey or near it.
+const EDGE_INK: f32 = 0.09;
+/// How wide the edge of a folder's card is. It stands around the rows, in
+/// the gap between two: no fill of a row goes under it or over it. What
+/// clips the rows leaves it this room.
+pub const CARD_EDGE: f32 = 1.;
 
-/// The edge of a folder's card, over its rows: the fill of the one under the
-/// pointer would cover it. See [`card_layer`].
-pub fn card_edge(shown: f32, top: f32, bottom: f32, cx: &App) -> Option<AnyElement> {
-    (shown > 0.).then(|| {
+/// The card of a folder, behind its rows: in fndn's inset, with a faint
+/// edge around them.
+pub fn folder_card(card: RowsCard, cx: &App) -> Option<AnyElement> {
+    let colors = cx.theme().colors();
+    (card.shown > 0.).then(|| {
         div()
             .absolute()
-            .left_0()
-            .right_0()
-            .top(px(top))
-            .h(px(bottom - top))
-            .rounded(px(ROW_RADIUS))
-            .border_1()
-            .border_color(faded(cx.theme().colors().ink, CARD_EDGE))
-            .opacity(shown)
+            .left(px(-CARD_EDGE))
+            .right(px(-CARD_EDGE))
+            .top(px(card.top - CARD_EDGE))
+            .h(px(card.bottom - card.top + 2. * CARD_EDGE))
+            // Around the corners of the rows.
+            .rounded(px(ROW_RADIUS + CARD_EDGE))
+            .bg(colors.inset)
+            .border(px(CARD_EDGE))
+            .border_color(faded(colors.ink, EDGE_INK))
+            .opacity(card.shown)
             .into_any_element()
     })
+}
+
+/// The corners of a row's own fill.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Corners {
+    top: f32,
+    bottom: f32,
+    /// The least its corners at the start are.
+    start: f32,
+}
+
+impl Corners {
+    /// Those of the row at `row`, among folders shown as cards: each the
+    /// place of its first row and of its last, and how far it is shown. On
+    /// a card, a row is round only where the card is.
+    pub fn of(row: usize, cards: &[(usize, usize, f32)]) -> Self {
+        let mut corners = Self {
+            top: ROW_RADIUS,
+            bottom: ROW_RADIUS,
+            start: 0.,
+        };
+        for (first, last, shown) in cards {
+            if !(*first..=*last).contains(&row) {
+                continue;
+            }
+            let square = ROW_RADIUS * (1. - shown);
+            if row != *first {
+                corners.top = corners.top.min(square);
+            }
+            if row != *last {
+                corners.bottom = corners.bottom.min(square);
+            }
+        }
+        corners
+    }
+
+    /// For a row that starts `by` further in: it does not reach the card's
+    /// side there, and is round.
+    pub fn indented(self, by: f32) -> Self {
+        Self {
+            start: by.min(ROW_RADIUS),
+            ..self
+        }
+    }
+
+    pub fn round<T: Styled>(self, row: T) -> T {
+        row.rounded_tl(px(self.top.max(self.start)))
+            .rounded_bl(px(self.bottom.max(self.start)))
+            .rounded_tr(px(self.top))
+            .rounded_br(px(self.bottom))
+    }
+}
+
+/// Where a row stands among the others.
+#[derive(Clone, Copy)]
+pub struct Stand {
+    /// The level it is drawn at, on its way to another.
+    pub level: f32,
+    pub corners: Corners,
 }
 
 /// The field a folder's name is changed in, where its name was. The row's
@@ -1013,6 +1080,23 @@ mod tests {
             editing: false,
             unread: None,
         })
+    }
+
+    #[test]
+    fn a_row_on_a_card_is_round_only_where_the_card_is() {
+        let r = ROW_RADIUS;
+        let of = |row, shown| {
+            let corners = Corners::of(row, &[(1, 3, shown)]);
+            (corners.top, corners.bottom)
+        };
+        assert_eq!(of(0, 1.), (r, r));
+        assert_eq!(of(1, 1.), (r, 0.));
+        assert_eq!(of(2, 1.), (0., 0.));
+        assert_eq!(of(3, 1.), (0., r));
+        assert_eq!(of(2, 0.), (r, r));
+        // A closed folder is all of its card.
+        let alone = Corners::of(1, &[(1, 1, 1.)]);
+        assert_eq!((alone.top, alone.bottom), (r, r));
     }
 
     #[test]
