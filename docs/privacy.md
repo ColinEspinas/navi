@@ -342,10 +342,9 @@ What is not covered, and what it costs:
   on the row they took and to no other. Showing it in the command bar sends
   nothing to an engine. The image is sent made smaller and written anew, so
   without what the file says beside the picture: the place, the time, the
-  camera. The name of its file is sent with it, where the engine takes a
-  file (Google does, Bing does not). The search is a page load like any
-  other: the engine sees its own cookies. Navi keeps no copy of the image.
-  Private windows can search with one too; the engine is not told the
+  camera. Nor is the name of its file sent: the engine gets `image.jpg` or
+  `image.png`. The search is a page load like any other: the engine sees its
+  own cookies. Navi keeps no copy of the image. Private windows can search with one too; the engine is not told the
   address the image was found at. An image dragged from another program that
   gives its address only is fetched from there when it is dropped, without
   cookies.

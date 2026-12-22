@@ -397,15 +397,15 @@ fn ready(image: DynamicImage, name: Option<String>, address: Option<String>) -> 
     // A photo as a photo, and what can be seen through as it is: a JPEG
     // would have it on black.
     let mut bytes = Vec::new();
-    let (mime, extension) = if seen_through {
+    let mime = if seen_through {
         image
             .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
             .ok()?;
-        ("image/png", "png")
+        "image/png"
     } else {
         let encoder = codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, JPEG_QUALITY);
         image.to_rgb8().write_with_encoder(encoder).ok()?;
-        ("image/jpeg", "jpg")
+        "image/jpeg"
     };
     let mut thumb = Vec::new();
     image
@@ -418,14 +418,10 @@ fn ready(image: DynamicImage, name: Option<String>, address: Option<String>) -> 
         .write_to(&mut Cursor::new(&mut thumb), image::ImageFormat::Png)
         .ok()?;
     let name = name.unwrap_or_else(|| UNNAMED.to_string());
-    let stem = Path::new(&name)
-        .file_stem()
-        .map_or(UNNAMED.into(), |stem| stem.to_string_lossy());
     Some(Ready {
         picture: Arc::new(Picture {
             bytes,
             mime,
-            name: format!("{stem}.{extension}"),
             size,
             original,
         }),
@@ -534,12 +530,10 @@ mod tests {
     fn an_image_keeps_its_name_and_takes_the_type_it_is_sent_as() {
         let sent = ready(drawn(20, 10, 255), Some("red lamp.webp".into()), None).expect("ready");
         assert_eq!(sent.name, "red lamp.webp");
-        assert_eq!(sent.picture.name, "red lamp.jpg");
         assert_eq!(sent.picture.mime, "image/jpeg");
         assert!(sent.picture.bytes.starts_with(&[0xff, 0xd8]));
         // What can be seen through stays so.
         let sent = ready(drawn(20, 10, 90), None, None).expect("ready");
-        assert_eq!(sent.picture.name, "Image.png");
         assert_eq!(sent.picture.mime, "image/png");
         let read = image::load_from_memory(&sent.picture.bytes).expect("a PNG");
         assert_eq!(read.to_rgba8().get_pixel(3, 3).0[3], 90);

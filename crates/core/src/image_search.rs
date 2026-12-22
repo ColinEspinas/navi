@@ -58,8 +58,6 @@ pub struct Picture {
     pub bytes: Vec<u8>,
     /// Its type: `image/jpeg`.
     pub mime: &'static str,
-    /// The name of its file.
-    pub name: String,
     /// Its size as it is sent, and as it was found.
     pub size: (u32, u32),
     pub original: (u32, u32),
@@ -172,7 +170,7 @@ impl ImageSearch {
         if upload.base64 {
             line(&format!("Content-Disposition: form-data; name=\"{field}\""));
         } else {
-            let file = file_name(&picture.name);
+            let file = file_name(picture.mime);
             line(&format!(
                 "Content-Disposition: form-data; name=\"{field}\"; filename=\"{file}\""
             ));
@@ -293,12 +291,13 @@ fn is_field_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '[' | ']'))
 }
 
-/// The name of a file as a form writes it: nothing in it ends the line or
-/// the quotes it stands in, as browsers write it.
-fn file_name(name: &str) -> String {
-    name.replace('"', "%22")
-        .replace('\r', "%0D")
-        .replace('\n', "%0A")
+/// What the image is called in the form. Never as its file is: a name can
+/// say who is in a photo, or where, and no engine needs it.
+fn file_name(mime: &str) -> &'static str {
+    match mime {
+        "image/png" => "image.png",
+        _ => "image.jpg",
+    }
 }
 
 /// `text` as the value of a parameter.
@@ -346,7 +345,6 @@ mod tests {
         Picture {
             bytes: vec![0xff, 0xd8, 0, b'\r', b'\n', 1],
             mime: "image/jpeg",
-            name: "a \"red\" lamp.jpg".into(),
             size: (1000, 500),
             original: (4000, 2000),
         }
@@ -372,11 +370,12 @@ mod tests {
         };
         assert_eq!(url, "https://images.site.example/upload?from=browser");
         assert_eq!(content_type, "multipart/form-data; boundary=MARK");
-        let mut expected = b"--MARK\r\nContent-Disposition: form-data; name=\"size\"\r\n\r\n1000,500\r\n\
+        let mut expected =
+            b"--MARK\r\nContent-Disposition: form-data; name=\"size\"\r\n\r\n1000,500\r\n\
             --MARK\r\nContent-Disposition: form-data; name=\"was\"\r\n\r\n4000\r\n\
-            --MARK\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a %22red%22 lamp.jpg\"\r\n\
+            --MARK\r\nContent-Disposition: form-data; name=\"file\"; filename=\"image.jpg\"\r\n\
             Content-Type: image/jpeg\r\n\r\n"
-            .to_vec();
+                .to_vec();
         expected.extend_from_slice(&picture().bytes);
         expected.extend_from_slice(b"\r\n--MARK--\r\n");
         assert_eq!(body, expected);

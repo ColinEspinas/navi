@@ -281,7 +281,6 @@ mod tests {
             picture: Arc::new(Picture {
                 bytes: vec![1],
                 mime: "image/png",
-                name: "a.png".into(),
                 size: (1, 1),
                 original: (1, 1),
             }),
