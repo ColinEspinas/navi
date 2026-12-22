@@ -1,6 +1,17 @@
 {
   "releases": [
     {
+      "version": "0.4.1",
+      "date": "2026-12-22",
+      "changes": [
+        "On Windows, tabs opened in the background no longer take clicks and keys meant for what you see, so you can type in the chat while an agent opens tabs.",
+        "On Windows, a tab you open has the keyboard at once.",
+        "On Windows, closing the browser no longer freezes while an AI tool is connected.",
+        "On Windows, choosing the default browser no longer closes the browser.",
+        "On Windows, an update that has to wait for a file now installs whole. If 0.4.0 came as an update from inside the browser, run the setup file from the releases page once to be sure everything is there."
+      ]
+    },
+    {
       "version": "0.4.0",
       "date": "2026-12-22",
       "headline": "Your passwords, and a sidebar that keeps up with you",
