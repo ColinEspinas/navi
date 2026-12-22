@@ -165,6 +165,7 @@ pub enum Action {
     RemoveFromGroup,
     /// Makes the group the menu is about a folder of the pinned tabs.
     PinGroup,
+    UnpinFolder,
     /// Takes the tabs of the group the menu is about out of it, where it
     /// stood, and the group goes.
     Ungroup,

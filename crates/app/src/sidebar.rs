@@ -700,12 +700,18 @@ impl RenderOnce for Sidebar {
                 })
                 .collect()
         };
-        // The others are pinned let go among the pinned rows, but for the
-        // private tabs. Without its outline, the list has no place there.
-        let pins: Vec<Row> = match outline.is_some() {
-            true => items[pinned_rows..]
+        // A row let go with those of the other kind is pinned there, or
+        // unpinned, but for a private tab, never pinned, and a folder with
+        // no tab, which makes no group. Without its outline, the list has
+        // no place for it there.
+        let crossing: Vec<Row> = match outline.is_some() {
+            true => items
                 .iter()
-                .filter(|item| !item.tab().is_some_and(|face| face.private))
+                .filter(|item| match item {
+                    Item::Tab { face, .. } => !face.private,
+                    Item::Folder(folder) => folder.tabs > 0,
+                    Item::Ghost { .. } => false,
+                })
                 .map(Item::row)
                 .collect(),
             false => Vec::new(),
@@ -816,7 +822,7 @@ impl RenderOnce for Sidebar {
             // of a split let go out of them leaves it.
             splits,
             closed_to_folders,
-            pins,
+            crossing,
         };
         let drag = TabDrag::of("sidebar-drag", &rows_in_order, &slots, window, cx);
         link_drop::keep_list(&slots);
@@ -844,9 +850,9 @@ impl RenderOnce for Sidebar {
             .map(|faces| faces.iter().map(|face| face.id).collect())
             .unwrap_or_default();
         drag.arrange(&mut tabs, |row| !row.leaving);
-        if let Some(pinned) = drag.pins() {
-            for row in tabs.iter_mut().filter(|row| row.item.row() == pinned) {
-                row.item.pin();
+        if let Some(across) = drag.crosses() {
+            for row in tabs.iter_mut().filter(|row| row.item.row() == across) {
+                row.item.cross();
             }
         }
         // A tab picked with others, carried, takes them along.

@@ -80,8 +80,11 @@ pub enum FolderAsk {
     /// Pin this group: a folder, at this place of the outline of the pinned
     /// tabs.
     PinGroup(FolderId, OutlinePlace),
-    /// Make a folder of these two tabs, the second pinned, or a group of
-    /// two that are not, where the second is; or put the first in the
+    /// Unpin this folder: a group, at this place of the outline of the
+    /// others.
+    UnpinFolder(FolderId, OutlinePlace),
+    /// Make a folder of these two tabs, when the second is pinned, or a
+    /// group when it is not, where the second is; or put the first in the
     /// group of the second.
     FoldTogether(TabId, TabId),
     /// Name the folder being renamed as its field says, or leave its name
@@ -160,14 +163,15 @@ impl Item {
         }
     }
 
-    /// Has the row drawn among the pinned ones: it is carried there, and
-    /// would be pinned.
-    pub fn pin(&mut self) {
-        match self {
-            Item::Tab { face, .. } => face.pinned = true,
-            Item::Folder(folder) => folder.pinned = true,
-            Item::Ghost { pinned, .. } => *pinned = true,
-        }
+    /// Has the row drawn with those of the other kind, the pinned ones or
+    /// the others: it is carried there, and would be one of them.
+    pub fn cross(&mut self) {
+        let pinned = match self {
+            Item::Tab { face, .. } => &mut face.pinned,
+            Item::Folder(folder) => &mut folder.pinned,
+            Item::Ghost { pinned, .. } => pinned,
+        };
+        *pinned = !*pinned;
     }
 
     /// How deep in its outline the row is drawn.
@@ -592,22 +596,44 @@ pub fn landed(items: &[Row], outline: &Outline, pinned_tabs: usize) -> crate::ta
             None => Intent::MoveTab(tab, to + pinned_tabs),
         })
     };
-    let among_pinned = outline.pinned.clone();
+    // What a row let go with those of the other kind asks for: a place in
+    // their outline, which the row is not in.
+    let (among_pinned, among_others) = (outline.pinned.clone(), outline.groups.clone());
+    let is_pinned = move |items: &[Row], row: Row| {
+        let at = items.iter().position(|each| *each == row)?;
+        Some(at < pinned_rows)
+    };
     std::rc::Rc::new(move |landed| {
         use crate::tab_drag::Landed;
         match landed {
-            Landed::Pinned { tab, to, out } => {
-                let place = browser_core::place_between(&among_pinned, to);
-                let pinned = Intent::Folder(FolderAsk::Place(tab, place));
+            Landed::Across { tab, to, out } => {
+                let crossed = Intent::Folder(match is_pinned(&items, Row::Tab(tab))? {
+                    true => {
+                        // Past the pinned rows left without it.
+                        let to = to.checked_sub(pinned_rows - 1)?;
+                        let place = browser_core::place_between(&among_others, to);
+                        FolderAsk::PlaceUnpinned(tab, place)
+                    }
+                    false => FolderAsk::Place(tab, browser_core::place_between(&among_pinned, to)),
+                });
                 Some(match out {
-                    true => Intent::OutOfSplit(tab, Some(Box::new(pinned))),
-                    false => pinned,
+                    true => Intent::OutOfSplit(tab, Some(Box::new(crossed))),
+                    false => crossed,
                 })
             }
-            Landed::GroupPinned { group, to } => {
-                let place = browser_core::place_between(&among_pinned, to);
-                Some(Intent::Folder(FolderAsk::PinGroup(group, place)))
-            }
+            Landed::FolderAcross { folder, to } => Some(Intent::Folder(
+                match is_pinned(&items, Row::Folder(folder))? {
+                    true => {
+                        let to = to.checked_sub(pinned_rows - 1)?;
+                        let place = browser_core::place_at_top(&among_others, to);
+                        FolderAsk::UnpinFolder(folder, place)
+                    }
+                    false => {
+                        let place = browser_core::place_between(&among_pinned, to);
+                        FolderAsk::PinGroup(folder, place)
+                    }
+                },
+            )),
             Landed::IntoSplit { tab, beside, after } => {
                 Some(Intent::SplitBeside(tab, beside, after))
             }
@@ -920,6 +946,7 @@ pub fn folder_row(
             .child(grip)
         }),
     };
+    let row = row.child(crate::aimed_tab::mark_folder(id));
     // A press on the row is not outside the folder's card.
     crate::space_bar::noted(
         div().child(indented(row, indent(level, fold))),
@@ -1160,6 +1187,63 @@ pub fn listed(tabs: &[TabFace], outline: &Outline) -> Vec<TabFace> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_row_let_go_with_the_other_kind_goes_in_their_outline() {
+        use crate::tab_drag::Landed;
+        use browser_core::{Placement, Session};
+        let mut session = Session::new();
+        let [a, b, c, d] = ["a", "b", "c", "d"].map(|url| session.open(url, Placement::End, true));
+        session.pin(a);
+        let folder = session.fold_tabs(&[a]).expect("a folder");
+        session.pin(b);
+        // The folder, a, b; then c, d.
+        let outline = Outline {
+            pinned: session.pinned_rows(),
+            groups: session.group_rows(),
+            ..Default::default()
+        };
+        let items = [
+            Row::Folder(folder),
+            Row::Tab(a),
+            Row::Tab(b),
+            Row::Tab(c),
+            Row::Tab(d),
+        ];
+        let place = landed(&items, &outline, 2);
+        let at = |folder, index| OutlinePlace { folder, index };
+        let asked = |landed| match place(landed) {
+            Some(Intent::Folder(ask)) => ask,
+            _ => panic!("it is asked of the folders"),
+        };
+        let across = |tab, to| Landed::Across {
+            tab,
+            to,
+            out: false,
+        };
+        // Up into the folder, after a.
+        assert_eq!(
+            asked(across(c, 2)),
+            FolderAsk::Place(c, at(Some(folder), 1))
+        );
+        // Down between c and d, and before c.
+        assert_eq!(
+            asked(across(b, 3)),
+            FolderAsk::PlaceUnpinned(b, at(None, 1))
+        );
+        assert_eq!(
+            asked(across(b, 2)),
+            FolderAsk::PlaceUnpinned(b, at(None, 0))
+        );
+        // The folder, taken closed, after c.
+        let outline = outline.carrying(folder);
+        let items = [Row::Folder(folder), Row::Tab(b), Row::Tab(c), Row::Tab(d)];
+        let place = landed(&items, &outline, 2);
+        let Some(Intent::Folder(ask)) = place(Landed::FolderAcross { folder, to: 2 }) else {
+            panic!("it is asked of the folders");
+        };
+        assert_eq!(ask, FolderAsk::UnpinFolder(folder, at(None, 1)));
+    }
 
     #[test]
     fn a_closing_folder_becomes_the_last_row_of_its_card() {

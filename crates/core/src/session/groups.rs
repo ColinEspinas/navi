@@ -258,6 +258,52 @@ impl Session {
         pinned
     }
 
+    /// Unpins the tabs of a folder and makes it a group of the others,
+    /// before those of its space, with its name and as open as it was. The
+    /// folders in it go, their tabs in the group in their order: a group
+    /// holds no other. An empty folder is no group, and stays: `false`.
+    pub fn unpin_folder(&mut self, id: FolderId) -> bool {
+        self.unpin_folder_at(
+            id,
+            OutlinePlace {
+                folder: None,
+                index: 0,
+            },
+        )
+    }
+
+    /// [`Session::unpin_folder`], the group at `place` of the top of the
+    /// outline of the others.
+    pub fn unpin_folder_at(&mut self, id: FolderId, place: OutlinePlace) -> bool {
+        let holds = |space: &Space| find_folder(&space.outline, id).is_some();
+        let Some(space) = self.spaces.iter().position(holds) else {
+            return false;
+        };
+        let tabs = self.spaces[space].tabs_in_folder(id);
+        if tabs.is_empty() {
+            return false;
+        }
+        // The folder leaves the pinned tabs first: its tabs, unpinned,
+        // leave it.
+        let is_it = |entry: &Entry| matches!(entry, Entry::Folder(folder, _) if folder.id == id);
+        let Some((Entry::Folder(folder, _), _)) =
+            take(&mut self.spaces[space].outline, None, &is_it)
+        else {
+            return false;
+        };
+        for tab in tabs.iter().rev() {
+            self.unpin(*tab);
+        }
+        let grouped = &mut self.spaces[space].grouped;
+        for tab in &tabs {
+            take(grouped, None, &|entry| *entry == Entry::Tab(*tab));
+        }
+        let entries = tabs.into_iter().map(Entry::Tab).collect();
+        put(grouped, place.index, Entry::Folder(folder, entries));
+        self.tidy_outlines(space);
+        true
+    }
+
     /// Moves a tab that is not pinned to `place` of the outline of the
     /// others of its space: into a group, out of one, or to another place
     /// where it is. A pinned tab is unpinned there; a group that is not in
@@ -715,9 +761,10 @@ mod tests {
         // Onto a tab of a group, it joins that group after it.
         assert_eq!(session.fold_together(ids[3], ids[2]), Some(group));
         assert_eq!(rows(&session), ["b", "[New group 3]", ".a", ".c", ".d"]);
-        // A pinned tab and another make nothing.
+        // So does a pinned tab, unpinned.
         session.pin(ids[1]);
-        assert_eq!(session.fold_together(ids[1], ids[0]), None);
+        assert_eq!(session.fold_together(ids[1], ids[0]), Some(group));
+        assert_eq!(rows(&session), ["[New group 4]", ".a", ".b", ".c", ".d"]);
     }
 
     #[test]
@@ -802,6 +849,36 @@ mod tests {
             [ids[2], ids[3], ids[4]]
         );
         assert!(rows(&session).is_empty());
+    }
+
+    #[test]
+    fn a_folder_unpinned_is_a_group_of_all_its_tabs() {
+        let (mut session, ids) = session_of(&["a", "b", "c", "d", "e"]);
+        let outer = session.group_tabs(&[ids[0], ids[1]]).expect("a group");
+        session.rename_folder(outer, "Work");
+        assert!(session.pin_group(outer));
+        let inner = session.group_tabs(&[ids[2]]).expect("a group");
+        let inside = OutlinePlace {
+            folder: Some(outer),
+            index: 1,
+        };
+        assert!(session.pin_group_at(inner, inside));
+        // Between the two tabs left: the folder in it goes, not its tab.
+        let place = OutlinePlace {
+            folder: None,
+            index: 1,
+        };
+        assert!(session.unpin_folder_at(outer, place));
+        assert_eq!(rows(&session), ["d", "[Work 3]", ".a", ".c", ".b", "e"]);
+        assert!(session.is_group(outer) && session.folder(inner).is_none());
+        assert!(session.pinned_rows().is_empty());
+        // Pinned again, it is the folder it was, and unpinned, it is first.
+        assert!(session.pin_group(outer) && session.unpin_folder(outer));
+        assert_eq!(rows(&session), ["[Work 3]", ".a", ".c", ".b", "d", "e"]);
+        // An empty folder makes no group.
+        let empty = session.add_folder("Empty").expect("a folder");
+        assert!(!session.unpin_folder(empty));
+        assert!(session.folder(empty).is_some());
     }
 
     #[test]

@@ -15,7 +15,7 @@ use crate::{
     aimed_tab::{self, Keys},
     sidebar_keys::Spot,
 };
-use browser_core::{Invocation, KeyContext, Placement, TabId};
+use browser_core::{Command, FolderId, Invocation, KeyContext, Placement, TabId};
 use gpui::{App, Context, Window};
 use std::collections::HashSet;
 
@@ -63,6 +63,12 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if matches!(invocation, Invocation::Command(Command::TogglePinned))
+            && let Some(folder) = self.aimed_folder(window)
+        {
+            self.toggle_folder_pinned(folder);
+            return self.settle(window, cx);
+        }
         let aimed = match invocation {
             Invocation::Command(command) if aimed_tab::follows(*command) => self.aimed_tab(window),
             _ => None,
@@ -104,6 +110,17 @@ impl Shell {
             Some(_) => Keys::OnOther,
         };
         aimed_tab::aimed(keys, aimed_tab::pointed(window), self.session.active_id())
+    }
+
+    /// The folder or the group whose row the sidebar's keys are on, or else
+    /// the pointer.
+    fn aimed_folder(&self, window: &Window) -> Option<FolderId> {
+        match self.keyed_row(window) {
+            None => aimed_tab::pointed_folder(window),
+            Some(Spot::Folder(folder)) => Some(*folder),
+            Some(_) => None,
+        }
+        .filter(|folder| self.session.folder(*folder).is_some())
     }
 
     /// Has the views of the mod here that listen run its command `name`,

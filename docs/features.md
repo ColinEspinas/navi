@@ -96,7 +96,10 @@ version see the [README](../README.md); for how it is built, see
   last. A tab that is not pinned is dragged there the same way, up past the
   hairline: it is pinned where it is let go, in the folder it is let go in,
   or in a new folder with the pinned tab it is let go onto; tabs picked with
-  it come along. A private tab stays among the others. A folder's row is a
+  it come along. A private tab stays among the others. A pinned tab dragged
+  down past the hairline is unpinned where it is let go, between two tabs,
+  in a group, or in a new group with the tab it is let go onto. A folder's
+  row is a
   heading, as in Arc and Ardia: its glyph a
   folder, closed or open, its name in the first ink and, at the row's end
   where a pinned tab's pin stands, a caret as large as the pin. A click opens or closes a
@@ -135,7 +138,12 @@ version see the [README](../README.md); for how it is built, see
   sidebar, leaves it where it was. A group is dragged the same way among the
   tabs that are not pinned, never into another group; dragged up among the
   pinned tabs, or over the middle of a folder, it becomes a folder there,
-  its tabs pinned. A folder is not taken
+  its tabs pinned. A folder dragged down past the hairline becomes a group
+  there, its tabs unpinned: the folders in it go, their tabs in the group,
+  and an empty one stays among the pinned tabs. "Unpin as group" in its
+  menu does the same, before the other tabs. `Ctrl+D` with the pointer on
+  the row of a folder or a group, or with the sidebar's keys on it, unpins
+  the folder or pins the group, in place of the tab in view. A folder is not taken
   to another space, window or the favorites by dragging.
 - How folders and groups move: a folder or a group opens as one wipe down
   through what it holds, each row uncovered where it stays, and closes as

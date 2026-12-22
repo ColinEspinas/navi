@@ -140,7 +140,7 @@ A named group of a space's **Pinned tabs**, among them in their order, which can
 _Avoid_: bookmark folder, tab group, collection
 
 **Group**:
-A named group of a space's tabs that are not pinned, among them in their order: the **Folder** of those tabs, drawn and opened, closed and renamed as a folder is. It holds tabs only, never another group, and is never empty: it goes with its last tab, and stays while one is left. Its tabs are tabs like the others, archived and closed as they are; closing the group closes them, each to be reopened. Pinning a group, from its menu or by letting it go among the **Pinned tabs**, makes it a folder, with its name.
+A named group of a space's tabs that are not pinned, among them in their order: the **Folder** of those tabs, drawn and opened, closed and renamed as a folder is. It holds tabs only, never another group, and is never empty: it goes with its last tab, and stays while one is left. Its tabs are tabs like the others, archived and closed as they are; closing the group closes them, each to be reopened. Pinning a group, from its menu or by letting it go among the **Pinned tabs**, makes it a folder, with its name; unpinning a folder that holds tabs makes it a group.
 _Avoid_: tab group (in code and docs), stack, cluster
 
 **Live folder**:

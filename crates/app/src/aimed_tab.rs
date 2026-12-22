@@ -10,6 +10,9 @@
 //!   among the favorites, or its tab in the strip;
 //! - otherwise the tab in view, as from the command bar.
 //!
+//! Pinning acts on the row of a folder or a group pointed at so, too: the
+//! group is pinned, a folder, and the folder unpinned, a group.
+//!
 //! When that tab is one of the tabs picked together (see
 //! [`browser_core::TabSelection`]), most of these commands act on all of
 //! them: see [`spread`].
@@ -21,7 +24,7 @@
 //! pointer that goes onto it: the pointer counts only while the shell's
 //! window has it.
 
-use browser_core::{Command, TabId};
+use browser_core::{Command, FolderId, TabId};
 use gpui::{Hitbox, HitboxBehavior, IntoElement, Styled as _, Window, WindowId, canvas};
 use std::{cell::RefCell, collections::HashMap};
 
@@ -102,10 +105,18 @@ pub fn aimed<T: Copy + PartialEq>(
     aimed.filter(|tab| Some(*tab) != active)
 }
 
+/// What is noted of where it is drawn, for a key to find it.
+#[derive(Clone, Copy)]
+enum Drawn {
+    Tab(TabId),
+    /// A folder or a group, by its row.
+    Folder(FolderId),
+}
+
 thread_local! {
-    /// The tabs drawn in the last frame of each window, each with the place
-    /// it takes the pointer in.
-    static DRAWN: RefCell<HashMap<WindowId, Vec<(TabId, Hitbox)>>> =
+    /// The tabs and the folders drawn in the last frame of each window, each
+    /// with the place it takes the pointer in.
+    static DRAWN: RefCell<HashMap<WindowId, Vec<(Drawn, Hitbox)>>> =
         RefCell::new(HashMap::new());
 }
 
@@ -126,11 +137,21 @@ pub fn forget_window(window: &Window) {
 /// pointer from nothing: what is drawn over it hides it, as it hides the
 /// row.
 pub fn mark(tab: TabId) -> impl IntoElement {
+    noted(Drawn::Tab(tab))
+}
+
+/// Notes where the row of `folder`, a folder or a group, is drawn, as
+/// [`mark`] does a tab.
+pub fn mark_folder(folder: FolderId) -> impl IntoElement {
+    noted(Drawn::Folder(folder))
+}
+
+fn noted(what: Drawn) -> impl IntoElement {
     canvas(
         move |bounds, window, _| {
             let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
             let id = window.window_handle().window_id();
-            DRAWN.with_borrow_mut(|drawn| drawn.entry(id).or_default().push((tab, hitbox)));
+            DRAWN.with_borrow_mut(|drawn| drawn.entry(id).or_default().push((what, hitbox)));
         },
         |_, (), _, _| {},
     )
@@ -141,6 +162,22 @@ pub fn mark(tab: TabId) -> impl IntoElement {
 /// The tab under the pointer, as the window was last drawn: `None` when the
 /// pointer is on no tab, or out of the window.
 pub fn pointed(window: &Window) -> Option<TabId> {
+    match under_pointer(window)? {
+        Drawn::Tab(tab) => Some(tab),
+        Drawn::Folder(_) => None,
+    }
+}
+
+/// The folder or the group whose row is under the pointer, as [`pointed`]
+/// tells a tab.
+pub fn pointed_folder(window: &Window) -> Option<FolderId> {
+    match under_pointer(window)? {
+        Drawn::Folder(folder) => Some(folder),
+        Drawn::Tab(_) => None,
+    }
+}
+
+fn under_pointer(window: &Window) -> Option<Drawn> {
     // On Windows a pointer gone onto a page, a window of its own, stays
     // where it left the shell's window: only that window knows it went.
     let has_pointer = !cfg!(windows) || window.is_window_hovered();
@@ -155,7 +192,7 @@ pub fn pointed(window: &Window) -> Option<TabId> {
             .iter()
             .rev()
             .find(|(_, hitbox)| hitbox.bounds.contains(&at) && hitbox.is_hovered_at(at, window))
-            .map(|(tab, _)| *tab)
+            .map(|(what, _)| *what)
     })
 }
 

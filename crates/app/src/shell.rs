@@ -4374,6 +4374,7 @@ impl Shell {
             Action::RenameFolder
             | Action::DeleteFolder
             | Action::PinGroup
+            | Action::UnpinFolder
             | Action::Ungroup
             | Action::EditFolder
             | Action::CloseGroup

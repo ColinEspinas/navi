@@ -240,8 +240,11 @@ impl Shell {
                 let on_row = self.keyed_row(window) == Some(&Spot::Folder(folder));
                 let keymap = self.keymap(cx);
                 let groups = match self.session.is_group(folder) {
-                    true => group_menu(self.session.is_private(), on_row),
-                    false => folder_menu(keymap, on_row),
+                    true => group_menu(keymap, self.session.is_private(), on_row),
+                    false => {
+                        let tabs = self.session.shown_space().tabs_in_folder(folder);
+                        folder_menu(keymap, tabs.is_empty(), on_row)
+                    }
                 };
                 self.menu = Some(Menu {
                     about: About::Folder(folder),
@@ -262,6 +265,9 @@ impl Shell {
             FolderAsk::PlaceFolder(folder, place) => self.session.place_folder(folder, place),
             FolderAsk::PinGroup(group, place) => {
                 self.session.pin_group_at(group, place);
+            }
+            FolderAsk::UnpinFolder(folder, place) => {
+                self.session.unpin_folder_at(folder, place);
             }
             FolderAsk::FoldTogether(tab, onto) => {
                 let picked = self.picked_with(tab);
@@ -315,9 +321,7 @@ impl Shell {
         match action {
             Action::RenameFolder => self.rename_folder(folder, cx),
             Action::Run(command) => return self.run(command, window, cx),
-            Action::PinGroup => {
-                self.session.pin_group(folder);
-            }
+            Action::PinGroup | Action::UnpinFolder => self.toggle_folder_pinned(folder),
             Action::Ungroup => self.session.ungroup(folder),
             Action::EditFolder => self.edit_folder(folder, cx),
             // Each of its tabs closes as it would alone, the one in view
@@ -347,6 +351,16 @@ impl Shell {
             _ => {}
         }
         self.settle(window, cx);
+    }
+
+    /// Pins the group `folder`, a folder from then on, or unpins the folder,
+    /// a group from then on.
+    pub(super) fn toggle_folder_pinned(&mut self, folder: FolderId) {
+        if self.session.is_group(folder) {
+            self.session.pin_group(folder);
+        } else {
+            self.session.unpin_folder(folder);
+        }
     }
 
     /// Opens `folder` if it is closed, and closes it if it is open.
@@ -535,12 +549,15 @@ pub(super) fn rename_folder_item(on_row: bool) -> Item {
 }
 
 /// What can be done with a folder, from its menu, asked for `on_row` or
-/// not: see [`rename_folder_item`].
-fn folder_menu(keymap: &Keymap, on_row: bool) -> Vec<Vec<Item>> {
+/// not: see [`rename_folder_item`]. An `empty` one makes no group.
+fn folder_menu(keymap: &Keymap, empty: bool, on_row: bool) -> Vec<Vec<Item>> {
     vec![
         vec![
             rename_folder_item(on_row),
             Item::new("Edit folder…", Action::EditFolder),
+            Item::new("Unpin as group", Action::UnpinFolder)
+                .shortcut(keymap, Command::TogglePinned)
+                .enabled(!empty),
         ],
         vec![
             Item::new(
@@ -555,12 +572,14 @@ fn folder_menu(keymap: &Keymap, on_row: bool) -> Vec<Vec<Item>> {
 
 /// What can be done with a group, from its menu, asked for `on_row` or
 /// not. A private window keeps no pinned tab, so no folder to make of it.
-fn group_menu(private: bool, on_row: bool) -> Vec<Vec<Item>> {
+fn group_menu(keymap: &Keymap, private: bool, on_row: bool) -> Vec<Vec<Item>> {
     vec![
         vec![
             rename_folder_item(on_row),
             Item::new("Edit group…", Action::EditFolder),
-            Item::new("Pin as folder", Action::PinGroup).enabled(!private),
+            Item::new("Pin as folder", Action::PinGroup)
+                .shortcut(keymap, Command::TogglePinned)
+                .enabled(!private),
             Item::new("Ungroup", Action::Ungroup),
         ],
         vec![Item::new("Close group", Action::CloseGroup)],
@@ -583,11 +602,11 @@ mod tests {
         };
         let keymap = Keymap::standard();
         assert_eq!(
-            edit(&folder_menu(&keymap, false)).as_deref(),
+            edit(&folder_menu(&keymap, false, false)).as_deref(),
             Some("Edit folder…")
         );
         assert_eq!(
-            edit(&group_menu(false, false)).as_deref(),
+            edit(&group_menu(&keymap, false, false)).as_deref(),
             Some("Edit group…")
         );
     }
@@ -605,16 +624,25 @@ mod tests {
         // No command renames a folder: F2 does on its row, when the keys
         // are there.
         let f2 = Some(Chord::new("f2", false, false, false));
-        assert_eq!(keys(&folder_menu(&keymap, false)), [None, None, None, None]);
+        // The key that pins a tab pins a group, and unpins a folder.
+        let pin = keymap.chord_for(Command::TogglePinned).cloned();
+        assert!(pin.is_some());
         assert_eq!(
-            keys(&folder_menu(&keymap, true)),
-            [f2.clone(), None, None, None]
+            keys(&folder_menu(&keymap, false, false)),
+            [None, None, pin.clone(), None, None]
         );
-        assert_eq!(keys(&group_menu(false, true))[0], f2);
-        assert!(keys(&group_menu(false, false)).iter().all(Option::is_none));
+        assert_eq!(
+            keys(&folder_menu(&keymap, false, true)),
+            [f2.clone(), None, pin.clone(), None, None]
+        );
+        assert_eq!(keys(&group_menu(&keymap, false, true))[0], f2);
+        assert_eq!(
+            keys(&group_menu(&keymap, false, false)),
+            [None, None, pin, None, None]
+        );
         // A command the user gave a key shows it.
         let live: Chord = "alt-shift-f7".parse().expect("a chord");
         keymap.rebind(live.clone(), Some(Command::NewLiveFolder));
-        assert_eq!(keys(&folder_menu(&keymap, false))[2], Some(live));
+        assert_eq!(keys(&folder_menu(&keymap, false, false))[3], Some(live));
     }
 }
