@@ -747,6 +747,23 @@ mod platform {
         }
     }
 
+    /// The address of a link, or of a file by its path. Finder gives its files
+    /// by a number the disk knows them by, `file:///.file/id=…`, which says
+    /// neither their name nor what they are.
+    pub(super) fn address_of(url: &AnyObject) -> Option<String> {
+        // SAFETY: `url` is an NSURL; one that is no file has no path to give.
+        unsafe {
+            let is_file: bool = msg_send![url, isFileURL];
+            let by_path: Option<Retained<AnyObject>> = match is_file {
+                true => msg_send![url, filePathURL],
+                false => None,
+            };
+            let url = by_path.as_deref().unwrap_or(url);
+            let text: Option<Retained<NSString>> = msg_send![url, absoluteString];
+            text.map(|text| text.to_string())
+        }
+    }
+
     /// The addresses of the links, or files, that a drag carries.
     fn links_in(info: *mut AnyObject) -> Vec<String> {
         // SAFETY: the pasteboard is the drag's; what it reads are URLs.
@@ -760,12 +777,7 @@ mod platform {
             let Some(urls) = urls else {
                 return Vec::new();
             };
-            urls.iter()
-                .filter_map(|url| {
-                    let text: Option<Retained<NSString>> = msg_send![&*url, absoluteString];
-                    text.map(|text| text.to_string())
-                })
-                .collect()
+            urls.iter().filter_map(|url| address_of(&url)).collect()
         }
     }
 
@@ -907,6 +919,35 @@ mod platform {
 mod tests {
     use super::*;
     use gpui::{bounds, size};
+
+    /// As Finder gives the files dragged out of it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_file_known_by_its_number_is_told_by_its_path() {
+        use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
+        use objc2_foundation::NSString;
+        let path = std::env::temp_dir().join(format!("dropped {}.png", std::process::id()));
+        std::fs::write(&path, b"a picture").expect("a file");
+        // SAFETY: NSURL's own methods, with the arguments they take.
+        let (by_number, link) = unsafe {
+            let text = NSString::from_str(&path.to_string_lossy());
+            let url: Retained<AnyObject> = msg_send![class!(NSURL), fileURLWithPath: &*text];
+            let by_number: Retained<AnyObject> = msg_send![&*url, fileReferenceURL];
+            let text = NSString::from_str("https://a.com/b.png");
+            let link: Retained<AnyObject> = msg_send![class!(NSURL), URLWithString: &*text];
+            (by_number, link)
+        };
+        let told = platform::address_of(&by_number).expect("an address");
+        std::fs::remove_file(&path).expect("the file gone");
+        let told = url::Url::parse(&told).expect("a url");
+        let told = told.to_file_path().expect("a path");
+        assert_eq!(told.file_name(), path.file_name());
+        assert!(crate::pictures::is_image(&told));
+        assert_eq!(
+            platform::address_of(&link).as_deref(),
+            Some("https://a.com/b.png")
+        );
+    }
 
     #[test]
     fn an_image_lands_on_the_bar_before_the_fields_under_it() {
