@@ -75,6 +75,7 @@ mod passwords;
 mod passwords_page;
 mod peek_card;
 mod permission_prompt;
+mod pictures;
 mod privacy_report_page;
 mod profile;
 mod profile_mods;
@@ -429,6 +430,7 @@ async fn drive_engine(
                 Some(Event::Fetched(fetch, result)) => {
                     cx.update(|cx| browser::fetched(&browser, fetch, result, cx));
                 }
+                Some(Event::ImageOfPage(read, image)) => pictures::answered(read, image),
                 // The views of mods and the chat send requests of their own.
                 Some(Event::Answered(fetch, result)) => {
                     if !chat::answered(fetch, &result) && !feed_fetch::answered(fetch, &result) {

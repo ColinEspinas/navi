@@ -18,6 +18,7 @@ pub struct Field {
     control: AnyElement,
     focus: Option<FocusHandle>,
     helper: Option<SharedString>,
+    problem: Option<SharedString>,
 }
 
 impl Field {
@@ -33,6 +34,7 @@ impl Field {
             control: control.into_any_element(),
             focus: None,
             helper: None,
+            problem: None,
         }
     }
 
@@ -46,6 +48,13 @@ impl Field {
     /// Help under the control, read for its meaning.
     pub fn helper(mut self, helper: impl Into<SharedString>) -> Self {
         self.helper = Some(helper.into());
+        self
+    }
+
+    /// What is wrong with what the control has, in red in place of the
+    /// help.
+    pub fn problem(mut self, problem: Option<impl Into<SharedString>>) -> Self {
+        self.problem = problem.map(Into::into);
         self
     }
 }
@@ -78,13 +87,19 @@ impl RenderOnce for Field {
                     }),
             )
             .child(self.control)
-            .when_some(self.helper, |field, helper| {
-                field.child(
-                    div()
-                        .text_size(px(tokens::TEXT_XS))
-                        .text_color(colors.ink_2)
-                        .child(helper),
-                )
-            })
+            .when_some(
+                match self.problem {
+                    Some(problem) => Some((problem, colors.red)),
+                    None => self.helper.map(|helper| (helper, colors.ink_2)),
+                },
+                |field, (said, color)| {
+                    field.child(
+                        div()
+                            .text_size(px(tokens::TEXT_XS))
+                            .text_color(color)
+                            .child(said),
+                    )
+                },
+            )
     }
 }
