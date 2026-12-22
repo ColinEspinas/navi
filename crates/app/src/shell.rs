@@ -126,7 +126,7 @@ use sleeping::Sleeping;
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 mod agent;
@@ -285,6 +285,10 @@ fn system_entries(groups: &[Vec<context_menu::Item>]) -> Vec<Vec<system_menu::En
 /// whose sub-menu is open to another, before it follows: the pointer may be
 /// on its way across to the sub-menu.
 const SUB_MENU_GRACE: Duration = Duration::from_millis(250);
+
+/// How often a window that waits on its pages to close looks whether they
+/// had long enough.
+const CLOSING_LOOKED_AT: Duration = Duration::from_millis(250);
 
 const UPDATE_TOLD_AFTER: Duration = Duration::from_millis(1500);
 /// The version that runs, as the profile notes it.
@@ -895,6 +899,8 @@ pub struct Shell {
     app_links: AppLinks,
     /// The pages asked to close because the window was asked to.
     quitting: Quitting,
+    /// Looks that a page asked to close does not keep the window open.
+    watching_closing: Option<gpui::Task<()>>,
     /// The number of the last app link put to the user.
     last_app_link: u64,
     /// What the prompt the keys are in is for.
@@ -1326,6 +1332,7 @@ impl Shell {
             patience: dialog_prompt::Patience::default(),
             app_links: AppLinks::default(),
             quitting: Quitting::default(),
+            watching_closing: None,
             last_app_link: 0,
             typing: None,
             peek_settled: false,
@@ -2921,6 +2928,11 @@ impl Shell {
                 // view to ask whether the user would rather stay.
                 if closing {
                     self.session.activate(tab);
+                    // So does its window: quitting asks them all, and from
+                    // the Dock with another program in front.
+                    if self.quitting.waits_on(tab) {
+                        window.activate_window();
+                    }
                 }
                 self.dialog_asked(tab, request, asked, window, cx);
             }
@@ -3040,8 +3052,9 @@ impl Shell {
                     .keymap(cx)
                     .action_for(&keys::chord_of_press(&press), &contexts)
                     .cloned();
-                if let Some(command) = command {
-                    return self.invoke_key(&command, window, cx);
+                match command {
+                    Some(command) => return self.invoke_key(&command, window, cx),
+                    None => crate::app_menu::key_taken(&keys::chord_of_press(&press), cx),
                 }
             }
             PageEvent::OpenRequested { url, background } => {
@@ -3497,10 +3510,8 @@ impl Shell {
         if self.quitting.is_waiting() {
             // Asked again while a page has the user asked whether to stay:
             // the question stands, and is theirs to answer.
-            let asked = self.waiting.iter().any(|waiting| {
-                matches!(waiting.request, Waited::Dialog(_)) && self.quitting.waits_on(waiting.tab)
-            });
-            if asked {
+            if self.asked_whether_to_stay() {
+                window.activate_window();
                 return Closing::WaitingOnPages;
             }
             // Asked again with nothing to answer: a page is slow to close,
@@ -3534,12 +3545,47 @@ impl Shell {
             if !asked.is_empty() {
                 log::info!("the browser closes once {} page(s) agreed", asked.len());
                 self.quitting.ask(asked);
+                self.watch_closing(window, cx);
                 self.settle(window, cx);
                 return Closing::WaitingOnPages;
             }
         }
         self.closing(window, cx);
         Closing::Closed
+    }
+
+    /// Whether a page the window waits on to close has the user asked
+    /// something.
+    fn asked_whether_to_stay(&self) -> bool {
+        self.waiting.iter().any(|waiting| {
+            matches!(waiting.request, Waited::Dialog(_)) && self.quitting.waits_on(waiting.tab)
+        })
+    }
+
+    /// Looks, while the window waits on its pages to close, that it does not
+    /// wait forever on one that says nothing: see
+    /// [`Quitting::waited_enough`].
+    fn watch_closing(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.watching_closing = Some(cx.spawn_in(window, async move |shell, cx| {
+            loop {
+                let goes_on = shell.update_in(cx, |shell, window, cx| {
+                    if !shell.quitting.is_waiting() {
+                        return false;
+                    }
+                    let asked = shell.asked_whether_to_stay();
+                    if !shell.quitting.waited_enough(Instant::now(), asked) {
+                        return true;
+                    }
+                    log::warn!("a page did not close in time: the window closes without it");
+                    shell.quit(window, cx);
+                    false
+                });
+                if !goes_on.unwrap_or(false) {
+                    break;
+                }
+                cx.background_executor().timer(CLOSING_LOOKED_AT).await;
+            }
+        }));
     }
 
     /// The window closes: what it has is kept, the session of the main

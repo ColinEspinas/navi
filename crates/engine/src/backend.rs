@@ -837,7 +837,7 @@ pub fn stop(clearing: Option<crate::Clearing>) -> bool {
     refuse_permissions(|_| true);
     cancel_sign_ins(|_| true);
     end_dialogs(|_| true);
-    for browser in browsers {
+    for browser in &browsers {
         if let Some(host) = browser.host() {
             // Its developer tools are a browser too, in a window of their
             // own: left open, they keep the process alive.
@@ -855,11 +855,23 @@ pub fn stop(clearing: Option<crate::Clearing>) -> bool {
         None => Instant::now() + CLOSING_WAIT,
     };
     // CEF must see its browsers closed before it shuts down.
+    let mut ask_again = Instant::now() + CLOSING_ASKED_AGAIN;
     let cleared = loop {
         destroy_doomed_windows();
         do_message_loop_work();
         clearing::pump();
         let now = Instant::now();
+        // A page that was being asked whether the user would rather stay,
+        // and hangs, makes nothing of being closed meanwhile. Chromium gives
+        // up on its answer after a while, but only looks when asked again.
+        if now >= ask_again {
+            ask_again = now + CLOSING_ASKED_AGAIN;
+            for browser in browsers.iter().filter(|browser| browser.is_valid() != 0) {
+                if let Some(host) = browser.host() {
+                    host.close_browser(1);
+                }
+            }
+        }
         let under_way = clearing.is_some_and(clearing::is_under_way);
         if under_way && now < clearing_until {
             std::thread::sleep(Duration::from_millis(10));
@@ -878,6 +890,15 @@ pub fn stop(clearing: Option<crate::Clearing>) -> bool {
     } else if clearing.is_some() {
         log::debug!("cleared at quit in {:?}", started.elapsed());
     }
+    drop(browsers);
+    let left = state(|state| state.live_browsers);
+    if left > 0 {
+        // Chromium takes its profile down with it, and crashes on a browser
+        // that still uses it. The process is about to end: the system takes
+        // back what is left.
+        log::warn!("{left} browser(s) did not close in time: the engine is left as it is");
+        return cleared;
+    }
     shutdown();
     if let Some(storage) = state(|state| state.storage.take())
         && let Some(storages) = storage.parent()
@@ -887,8 +908,14 @@ pub fn stop(clearing: Option<crate::Clearing>) -> bool {
     cleared
 }
 
-/// How long the browsers are waited for to close as the engine stops.
-const CLOSING_WAIT: Duration = Duration::from_secs(2);
+/// How long the browsers are waited for to close as the engine stops: well
+/// past the second and more that Chromium gives a page that no longer
+/// answers. The application's windows are to be gone by then.
+const CLOSING_WAIT: Duration = Duration::from_secs(6);
+
+/// How often the browsers still open are asked again to close as the engine
+/// stops: past the half second Chromium waits for a page's answer.
+const CLOSING_ASKED_AGAIN: Duration = Duration::from_millis(600);
 
 /// How long what is cleared as the browser quits is waited for.
 const CLEARING_AT_QUIT_WAIT: Duration = Duration::from_secs(15);
