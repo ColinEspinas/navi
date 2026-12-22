@@ -56,6 +56,8 @@ pub enum Action {
         text: String,
         told: &'static str,
     },
+    /// Puts the image at this address of the page on the clipboard.
+    CopyImage(String),
     /// Searches the web for a text, in a new tab.
     Search(String),
     /// Searches this engine for the image at this address of the page, in a

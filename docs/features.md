@@ -738,7 +738,7 @@ version see the [README](../README.md); for how it is built, see
   browser's own menu where the pointer is, with what can be done there. On a
   link: open it in a new tab, peek at it, download it, copy its address. On
   an image: search it on the engine for images, or on one picked when the
-  user's takes none, open it, save it, copy its address. On selected text: copy it,
+  user's takes none, open it, save it, copy it, copy its address. On selected text: copy it,
   or search for it. In a field: cut, copy, paste, select all. Elsewhere:
   back, forward, reload, print. Always: inspect what was pointed at in the
   developer tools.

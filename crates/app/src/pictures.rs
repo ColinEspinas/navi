@@ -115,6 +115,69 @@ async fn of_page(engine: &Engine, page: PageId, url: &str, cx: &AsyncApp) -> Opt
     read
 }
 
+/// An image found at its address.
+enum Found {
+    /// As a page has it.
+    Points(Bitmap),
+    /// The file of it.
+    File(Vec<u8>),
+}
+
+impl Found {
+    fn image(self) -> Option<DynamicImage> {
+        match self {
+            Self::Points(bitmap) => points(bitmap),
+            Self::File(bytes) => decoded(&bytes),
+        }
+    }
+}
+
+/// The image at `url`: as `page` has it, the page it comes from, or as the
+/// address holds it, or fetched without anything of the user's.
+async fn found_at(
+    url: &str,
+    page: Option<PageId>,
+    engine: &Engine,
+    cx: &AsyncApp,
+) -> Option<Found> {
+    if let Some(page) = page
+        && let Some(bitmap) = of_page(engine, page, url, cx).await
+    {
+        return Some(Found::Points(bitmap));
+    }
+    if let Some(bytes) = written_in(url) {
+        return Some(Found::File(bytes));
+    }
+    let asking = crate::feed_fetch::Asking {
+        icon: true,
+        largest: Some(LARGEST_FETCH),
+        ..Default::default()
+    };
+    let fetched = crate::feed_fetch::get(engine, cx.background_executor(), url, &asking)
+        .await
+        .inspect_err(|problem| log::debug!("an image was not fetched: {problem}"))
+        .ok()?;
+    Some(Found::File(fetched.body))
+}
+
+/// The image at `url` of `page`, to be put on the clipboard: all of it, at
+/// its own size. `None` for one that cannot be read.
+pub async fn to_copy(url: &str, page: PageId, engine: &Engine, cx: &AsyncApp) -> Option<Image> {
+    let found = found_at(url, Some(page), engine, cx).await?;
+    cx.background_executor()
+        .spawn(async move { whole(&found.image()?) })
+        .await
+}
+
+/// An image as every program takes it from the clipboard, nothing lost.
+fn whole(image: &DynamicImage) -> Option<Image> {
+    let mut bytes = Vec::new();
+    image
+        .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
+        .ok()?;
+    Some(Image::from_bytes(ImageFormat::Png, bytes))
+}
+
 /// Reads the image the user gave and makes it ready. One known by its
 /// address only is read as `page` has it, the page it comes from, or
 /// fetched without anything of the user's. `None` for what is no image, or
@@ -126,41 +189,12 @@ pub async fn read(
     cx: &AsyncApp,
 ) -> Option<Ready> {
     let executor = cx.background_executor().clone();
-    let given = match given {
-        Given::Address(url) => {
-            let name = name_in(&url);
-            let of_page = match page {
-                Some(page) => of_page(engine, page, &url, cx).await,
-                None => None,
-            };
-            if let Some(bitmap) = of_page {
-                let known = Some(url);
-                return executor
-                    .spawn(async move { ready(points(bitmap)?, name, known) })
-                    .await;
-            }
-            if let Some(bytes) = written_in(&url) {
-                return executor
-                    .spawn(async move { ready(decoded(&bytes)?, None, None) })
-                    .await;
-            }
-            let asking = crate::feed_fetch::Asking {
-                icon: true,
-                largest: Some(LARGEST_FETCH),
-                ..Default::default()
-            };
-            let fetched = crate::feed_fetch::get(engine, &executor, &url, &asking)
-                .await
-                .inspect_err(|problem| log::debug!("an image was not fetched: {problem}"))
-                .ok()?;
-            Given::Content {
-                bytes: fetched.body,
-                name,
-                address: Some(url),
-            }
-        }
-        given => given,
-    };
+    if let Given::Address(url) = given {
+        let found = found_at(&url, page, engine, cx).await?;
+        return executor
+            .spawn(async move { ready(found.image()?, name_in(&url), Some(url)) })
+            .await;
+    }
     executor
         .spawn(async move {
             let (bytes, name, address) = match given {
@@ -472,6 +506,16 @@ mod tests {
             .write_to(&mut Cursor::new(&mut bytes), format)
             .expect("an image written");
         bytes
+    }
+
+    #[test]
+    fn an_image_is_copied_at_its_own_size_with_nothing_lost() {
+        for image in [drawn(1600, 900, 255), drawn(30, 20, 120)] {
+            let copied = whole(&image).expect("an image to copy");
+            assert_eq!(copied.format, ImageFormat::Png);
+            let read = decoded(&copied.bytes).expect("an image");
+            assert_eq!(read.to_rgba8(), image.to_rgba8());
+        }
     }
 
     #[test]

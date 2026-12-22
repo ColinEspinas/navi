@@ -91,6 +91,7 @@ pub fn groups(pointed: &Pointed, here: Here, keymap: &Keymap) -> Vec<Vec<Item>> 
                 .chain([
                     Item::new("Open image in new tab", Action::Open(image.clone())),
                     Item::new("Save image", Action::Download(image.clone())),
+                    Item::new("Copy image", Action::CopyImage(image.clone())),
                     Item::new(
                         "Copy image address",
                         Action::Copy {
@@ -361,7 +362,12 @@ mod tests {
                     "Download link",
                     "Copy link address"
                 ],
-                vec!["Open image in new tab", "Save image", "Copy image address"],
+                vec![
+                    "Open image in new tab",
+                    "Save image",
+                    "Copy image",
+                    "Copy image address"
+                ],
                 vec!["Inspect"],
             ]
         );

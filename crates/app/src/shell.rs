@@ -4226,6 +4226,7 @@ impl Shell {
                 // menu it was, would have it told over nothing.
                 self.tell_in_view(told, cx);
             }
+            Action::CopyImage(url) => self.copy_page_image(tab, url, cx),
             Action::Search(text) => {
                 let url = self.browser.read(cx).search().chosen().url_for(&text);
                 self.session.open(url, Placement::OpenedBy(tab), true);

@@ -19,7 +19,7 @@ use browser_core::{
     session::Placement,
     suggest,
 };
-use gpui::{Context, Window};
+use gpui::{ClipboardItem, Context, Window};
 use std::sync::Arc;
 
 /// The search on `engine` with an image that is ready. By the address the
@@ -187,6 +187,26 @@ impl Shell {
                     }
                     None => shell.tell_in_view("This image can't be read", cx),
                 }
+            });
+        })
+        .detach();
+    }
+
+    /// Puts the image at `url` of the page of `tab` on the clipboard, once
+    /// it is read as the page has it.
+    pub(super) fn copy_page_image(&mut self, tab: TabId, url: String, cx: &mut Context<Self>) {
+        let engine = self.engine.clone();
+        cx.spawn(async move |shell, cx| {
+            let image = pictures::to_copy(&url, page_of(tab), &engine, cx).await;
+            let _ = shell.update(cx, |shell, cx| {
+                let told = match image {
+                    Some(image) => {
+                        cx.write_to_clipboard(ClipboardItem::new_image(&image));
+                        "Image copied"
+                    }
+                    None => "This image can't be read",
+                };
+                shell.tell_in_view(told, cx);
             });
         })
         .detach();
