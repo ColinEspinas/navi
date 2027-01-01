@@ -2,7 +2,7 @@
   "releases": [
     {
       "version": "0.4.3",
-      "draft": true,
+      "date": "2027-01-01",
       "changes": [
         "Type the start of a site you go to, like “gi” for github.com, and press Enter to go there. Backspace gives you the search instead.",
         "On Windows, a see-through window no longer shows its buttons twice."
