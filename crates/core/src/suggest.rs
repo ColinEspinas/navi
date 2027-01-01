@@ -47,12 +47,44 @@ pub struct Sources<'a> {
     /// goes in its pane: the open tabs offered are those that may go there
     /// (see [`Session::tabs_for_pane`]), and choosing one puts it there.
     pub filling: Option<TabId>,
+    /// The site whose name the field completes the text to, if it does: see
+    /// [`completion`]. It is then what Enter goes to, before what the text
+    /// alone says.
+    pub completion: Option<&'a Completion>,
+}
+
+/// A site whose name what is typed begins, and that the user goes to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Completion {
+    /// What is left to type of the name.
+    pub rest: String,
+    /// The first page of the site.
+    pub url: String,
+}
+
+/// The name of a site of the history that `input` begins: `gi` is completed
+/// to `github.com` for who goes there. Its `www.` and its scheme may be typed
+/// or not. `None` for anything else: past its name, where to go on a site is
+/// for the rows to offer.
+pub fn completion(input: &str, history: &History, now: Timestamp) -> Option<Completion> {
+    let typed = input.trim_start().to_lowercase();
+    let (scheme, name) = match typed.split_once("://") {
+        Some((scheme, name)) => (Some(scheme), name),
+        None => (None, typed.as_str()),
+    };
+    let name = name.strip_prefix("www.").unwrap_or(name);
+    let page = &history.site_starting(name, scheme, now)?.url;
+    Some(Completion {
+        rest: address::site_of(page).get(name.len()..)?.to_string(),
+        url: address::home_of(page)?,
+    })
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Suggestion {
     /// Go where the typed text leads. Always the first row when text is typed,
-    /// so that Enter does what the text says.
+    /// so that Enter does what the text says: the text as the field completes
+    /// it, when it does, and then as it was typed.
     Go(Destination),
     /// Switch to a tab that is already open: in another window, which
     /// comes forward on it, when `elsewhere`.
@@ -174,11 +206,16 @@ pub fn suggestions(input: &str, sources: &Sources, limit: usize) -> Vec<Suggesti
         closed_windows,
         elsewhere,
         filling,
+        completion,
     } = *sources;
     let query = input.trim().to_lowercase();
     let mut rows = Vec::new();
     let mut offered_urls: Vec<String> = Vec::new();
 
+    if let Some(completion) = completion {
+        offered_urls.push(completion.url.clone());
+        rows.push(Suggestion::Go(Destination::Address(completion.url.clone())));
+    }
     if let Some(destination) = address::resolve(input, search) {
         if let Destination::Address(url) = &destination {
             offered_urls.push(url.clone());
@@ -376,6 +413,7 @@ mod tests {
             closed_windows: &[],
             elsewhere: &[],
             filling: None,
+            completion: None,
         };
         super::suggestions(input, &sources, limit)
     }
@@ -476,6 +514,7 @@ mod tests {
                 closed_windows: &[&window],
                 elsewhere: &[],
                 filling: None,
+                completion: None,
             };
             super::suggestions(input, &sources, 8)
         };
@@ -528,6 +567,127 @@ mod tests {
         );
     }
 
+    /// A history of sites gone to this many times each.
+    fn gone_to(sites: &[(&str, u32)]) -> History {
+        let mut history = History::new();
+        for (url, times) in sites {
+            for _ in 0..*times {
+                history.record_visit(url, NOW);
+            }
+        }
+        history
+    }
+
+    fn completed(input: &str, history: &History) -> Option<(String, String)> {
+        completion(input, history, NOW).map(|completion| (completion.rest, completion.url))
+    }
+
+    fn to(rest: &str, url: &str) -> Option<(String, String)> {
+        Some((rest.to_string(), url.to_string()))
+    }
+
+    #[test]
+    fn the_start_of_a_site_s_name_is_completed() {
+        let history = gone_to(&[
+            ("https://github.com/rust-lang/rust", 3),
+            ("https://www.youtube.com/", 2),
+            ("http://nas.local:8080/files", 2),
+        ]);
+        assert_eq!(
+            completed("gi", &history),
+            to("thub.com", "https://github.com/")
+        );
+        assert_eq!(
+            completed("Gi", &history),
+            to("thub.com", "https://github.com/")
+        );
+        // At the host that was gone to, its `www.` typed or not.
+        let youtube = "https://www.youtube.com/";
+        assert_eq!(completed("you", &history), to("tube.com", youtube));
+        assert_eq!(completed("www.you", &history), to("tube.com", youtube));
+        assert_eq!(
+            completed("https://www.you", &history),
+            to("tube.com", youtube)
+        );
+        assert_eq!(
+            completed("nas", &history),
+            to(".local:8080", "http://nas.local:8080/")
+        );
+        assert_eq!(completed("https://nas", &history), None);
+    }
+
+    #[test]
+    fn what_begins_no_name_is_not_completed() {
+        let history = gone_to(&[
+            ("https://github.com/", 9),
+            ("https://github.com.example/", 9),
+            ("https://once.example/", 1),
+        ]);
+        for typed in [
+            "",
+            " ",
+            "www.",
+            "https://",
+            "hub",
+            "gi ",
+            "gi thub",
+            "!g gi",
+            // A whole name is a place of its own.
+            "github.com",
+            "github.com/",
+            // Come across once.
+            "onc",
+        ] {
+            assert_eq!(completed(typed, &history), None, "{typed:?}");
+        }
+    }
+
+    #[test]
+    fn the_site_gone_to_most_is_the_one_completed_to() {
+        // Over all its pages.
+        let history = gone_to(&[
+            ("https://gitlab.example/", 3),
+            ("https://github.com/a", 2),
+            ("https://github.com/b", 2),
+            ("https://github.com/c", 2),
+        ]);
+        assert_eq!(
+            completed("git", &history),
+            to("hub.com", "https://github.com/")
+        );
+        assert_eq!(
+            completed("gitl", &history),
+            to("ab.example", "https://gitlab.example/")
+        );
+    }
+
+    #[test]
+    fn a_completed_text_goes_to_the_site_before_it_is_searched_for() {
+        let history = gone_to(&[("https://github.com/", 2), ("https://github.com/a", 2)]);
+        let completion = completion("gi", &history, NOW);
+        let sources = Sources {
+            session: &Session::new(),
+            history: &history,
+            search: &crate::mods::Mods::shipped().search("ddg"),
+            now: NOW,
+            palette: &[],
+            closed_windows: &[],
+            elsewhere: &[],
+            filling: None,
+            completion: completion.as_ref(),
+        };
+        let rows = super::suggestions("gi", &sources, 8);
+        // The site is not offered a second time as a page visited.
+        assert_eq!(kinds(&rows), ["address", "search", "visited"]);
+        assert_eq!(
+            rows[0],
+            Suggestion::Go(Destination::Address("https://github.com/".into()))
+        );
+        // Not completed, as when the user took it back: the search is first.
+        let rows = suggestions("gi", &Session::new(), &history, NOW, 8);
+        assert_eq!(kinds(&rows)[0], "search");
+    }
+
     #[test]
     fn an_open_tab_that_matches_is_offered_but_not_the_active_one() {
         let mut session = Session::new();
@@ -558,6 +718,7 @@ mod tests {
             closed_windows: &[],
             elsewhere: &elsewhere,
             filling: None,
+            completion: None,
         };
         let rows = super::suggestions("docs", &sources, 8);
         assert_eq!(kinds(&rows), ["search", "tab", "tab"]);
@@ -639,6 +800,7 @@ mod tests {
             closed_windows: &[],
             elsewhere: &[],
             filling: None,
+            completion: None,
         };
         assert_eq!(
             super::suggestions("rust book", &sources, 8),
@@ -763,6 +925,7 @@ mod tests {
             closed_windows: &[],
             elsewhere: &[],
             filling: None,
+            completion: None,
         };
         let rows = super::suggestions("check ma", &sources, 8);
         assert_eq!(kinds(&rows), ["search", "command"]);
@@ -787,6 +950,7 @@ mod tests {
             closed_windows: &[],
             elsewhere: &[],
             filling,
+            completion: None,
         };
         // Before anything is typed, the tab that is not in the split.
         let rows = super::suggestions("", &sources(Some(blank)), 8);

@@ -218,13 +218,26 @@ impl CommandBar {
         self.follow_prompt(cx);
     }
 
-    /// What is typed, with the bang the engine's chip stands for.
+    /// What is typed, with the bang the engine's chip stands for, and
+    /// without what the field completes it with.
     pub fn text(&self, cx: &App) -> String {
-        let text = self.field.read(cx).text();
+        let text = self.field.read(cx).typed();
         match &self.engine {
             Some(engine) => format!("!{} {text}", engine.bang),
             None => text.to_string(),
         }
+    }
+
+    /// Whether what is typed may be completed: see
+    /// [`TextField::takes_completion`].
+    pub fn takes_completion(&self, cx: &App) -> bool {
+        self.field.read(cx).takes_completion()
+    }
+
+    /// Shows `rest` after what is typed, for the user to take or type over,
+    /// or nothing any more.
+    pub fn complete(&mut self, rest: &str, cx: &mut Context<Self>) {
+        self.field.update(cx, |field, cx| field.complete(rest, cx));
     }
 
     /// Whether an engine was named and nothing to search on it yet: there
@@ -273,6 +286,8 @@ impl CommandBar {
         };
         self.forget_image();
         self.reading = Some(false);
+        // The words that go with the image are the ones typed.
+        self.complete("", cx);
         // The address of the page in view, there since the bar opened, is no
         // word of the user's: it would be sent to the engine with the image.
         if !self.opened_with.is_empty() && self.field.read(cx).text() == self.opened_with {

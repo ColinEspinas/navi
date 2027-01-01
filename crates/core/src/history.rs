@@ -6,10 +6,15 @@ use crate::{
     calendar::{Clock, Period},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// How many addresses are remembered. The least useful are forgotten first.
 const ENTRIES_KEPT: usize = 5000;
+
+/// How many visits to the pages of a site make its name one to complete: a
+/// site come across once does not take the place of a search for a word its
+/// name starts with.
+const VISITS_TO_COMPLETE: u32 = 2;
 
 /// Seconds since the Unix epoch.
 pub type Timestamp = u64;
@@ -133,6 +138,63 @@ impl History {
             .filter(|entry| sites.insert(address::site_of(&entry.url)))
             .take(limit)
             .collect()
+    }
+
+    /// The page that says where the site is whose name `start` begins, the
+    /// one the user goes to most among the sites gone to more than once.
+    /// The name is the host without its `www.`, and `start` is in lower
+    /// case. Only pages on `scheme` count when it is given. `None` when no
+    /// name begins so, and when `start` is the whole name of a site: it
+    /// says where to go, and a longer name is another place.
+    pub fn site_starting(
+        &self,
+        start: &str,
+        scheme: Option<&str>,
+        now: Timestamp,
+    ) -> Option<&Visited> {
+        struct Site<'a> {
+            usefulness: f64,
+            visits: u32,
+            /// The page gone to most, and how much.
+            page: (f64, &'a Visited),
+        }
+        if start.is_empty() {
+            return None;
+        }
+        let mut sites: HashMap<&str, Site> = HashMap::new();
+        for entry in &self.entries {
+            let site = address::site_of(&entry.url);
+            if !site.starts_with(start) {
+                continue;
+            }
+            if scheme.is_some_and(|scheme| entry.url.split("://").next() != Some(scheme)) {
+                continue;
+            }
+            if site == start {
+                return None;
+            }
+            let usefulness = usefulness(entry, now);
+            let known = sites.entry(site).or_insert(Site {
+                usefulness: 0.,
+                visits: 0,
+                page: (usefulness, entry),
+            });
+            known.usefulness += usefulness;
+            known.visits = known.visits.saturating_add(entry.visits);
+            if usefulness > known.page.0 {
+                known.page = (usefulness, entry);
+            }
+        }
+        sites
+            .into_iter()
+            .filter(|(_, site)| site.visits >= VISITS_TO_COMPLETE)
+            // Two as useful: the first by name, whichever the map gave first.
+            .max_by(|(a_name, a), (b_name, b)| {
+                a.usefulness
+                    .total_cmp(&b.usefulness)
+                    .then_with(|| b_name.cmp(a_name))
+            })
+            .map(|(_, site)| site.page.1)
     }
 
     /// The pages visited in `period` that `query` names, the last visited

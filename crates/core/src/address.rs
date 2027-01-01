@@ -636,6 +636,22 @@ pub fn site_of(url: &str) -> &str {
     host.strip_prefix("www.").unwrap_or(host)
 }
 
+/// The address of the first page of the site a web page is on, at the host
+/// as the page's own address has it: a site that only answers with its
+/// `www.`, or without encryption, is gone to as it was. `None` for what is
+/// not a page of the web.
+pub fn home_of(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    if !matches!(scheme, "https" | "http") {
+        return None;
+    }
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    (!host.is_empty()).then(|| format!("{scheme}://{host}/"))
+}
+
 /// What says whose page a URL is, to show in a field: its site, or for a
 /// file, which has none, the file's name; for anything else without a
 /// host (`about:blank`), the URL itself.
@@ -755,6 +771,21 @@ pub fn display(url: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_home_of_a_page_is_its_site_as_it_was_gone_to() {
+        let home = |url| home_of(url);
+        assert_eq!(
+            home("https://www.example.org/a/b?c#d").as_deref(),
+            Some("https://www.example.org/")
+        );
+        assert_eq!(
+            home("http://me:secret@nas.local:8080?x").as_deref(),
+            Some("http://nas.local:8080/")
+        );
+        assert_eq!(home("about:blank"), None);
+        assert_eq!(home("file:///C:/notes.html"), None);
+    }
 
     #[test]
     fn a_file_is_shown_by_its_name_where_a_site_would_be() {

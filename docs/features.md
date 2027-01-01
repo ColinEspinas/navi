@@ -620,6 +620,14 @@ version see the [README](../README.md); for how it is built, see
   Bangs such as `!w`, `!gh`, `!mdn` are resolved locally. A bang typed
   first becomes a chip with its engine's name once a space follows it;
   `Backspace` at the start of the text takes it away.
+- The name of a site is completed as it is typed: `gi` becomes `github.com`,
+  the rest of the name selected, and `Enter` goes there. The search for what
+  was typed is the next row. Typing on goes over the rest, `Backspace` takes
+  it away and puts the search first again, `Right` or `End` keeps it. The
+  sites are those of the history gone to twice or more, the one gone to most
+  first, at the address they were gone to (with `www.`, without encryption).
+  A name typed whole, a pasted text and what follows the name of a site are
+  not completed.
 - Searching with an image: pasted in the command bar, or dropped on it, on
   the new tab page's field or on the address field, from the file manager,
   a page or another program. It stands in the field as a chip, with a way to

@@ -150,6 +150,15 @@ fn unmasked_offset(text: &str, offset: usize) -> usize {
         .map_or(text.len(), |(start, _)| start)
 }
 
+/// What was typed of `text`: all of it, but for a completion from
+/// `completion` on that is still selected, and so still to be taken or not.
+fn typed_part<'a>(text: &'a str, selected: &Range<usize>, completion: Option<usize>) -> &'a str {
+    match completion {
+        Some(start) if *selected == (start..text.len()) => &text[..start],
+        _ => text,
+    }
+}
+
 /// What copying takes from a field: the selection, and nothing of a text
 /// that is hidden.
 fn copied(text: &str, selected: &Range<usize>, masked: bool) -> Option<String> {
@@ -250,6 +259,12 @@ pub struct TextField {
     selection_reversed: bool,
     /// The text an input method is still composing.
     marked_range: Option<Range<usize>>,
+    /// Where the completion of what was typed starts, since the text last
+    /// changed: see [`TextField::complete`].
+    completion: Option<usize>,
+    /// The last change of the text typed something, rather than took away,
+    /// pasted or set it.
+    wrote: bool,
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     /// How far the text is scrolled to keep the caret in view.
@@ -300,6 +315,8 @@ impl TextField {
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
+            completion: None,
+            wrote: false,
             last_layout: None,
             last_bounds: None,
             scroll: px(0.),
@@ -341,6 +358,7 @@ impl TextField {
             return;
         };
         self.content = rest.to_string().into();
+        self.completion = None;
         self.selected_range = self.selected_range.start.saturating_sub(length)
             ..self.selected_range.end.saturating_sub(length);
         self.marked_range = None;
@@ -391,6 +409,39 @@ impl TextField {
         &self.content
     }
 
+    /// What was typed: the text, without the completion offered after it
+    /// while the user has done nothing with it.
+    pub fn typed(&self) -> &str {
+        typed_part(&self.content, &self.selected_range, self.completion)
+    }
+
+    /// Whether what was typed may be completed now: the user just typed at
+    /// the end of the text. Taking some of it away is how they refuse a
+    /// completion, so it gets no other.
+    pub fn takes_completion(&self) -> bool {
+        let end = self.typed().len();
+        self.wrote
+            && self.marked_range.is_none()
+            && self.selected_range == (end..self.content.len())
+    }
+
+    /// Writes `rest` after what was typed, selected, in place of the
+    /// completion there: typing goes over it, Backspace takes it away, and
+    /// moving to the end keeps it. With nothing in `rest`, there is no
+    /// completion any more. Nothing is told: who asks knows.
+    pub fn complete(&mut self, rest: &str, cx: &mut Context<Self>) {
+        let typed = self.typed().len();
+        if typed == self.content.len() && rest.is_empty() || !self.takes_completion() {
+            return;
+        }
+        self.content = format!("{}{rest}", &self.content[..typed]).into();
+        self.selected_range = typed..self.content.len();
+        self.selection_reversed = false;
+        self.completion = (!rest.is_empty()).then_some(typed);
+        self.hold_caret();
+        cx.notify();
+    }
+
     /// What the field draws for its text: the text, or its mask.
     fn shown(&self) -> SharedString {
         if self.masked {
@@ -422,6 +473,8 @@ impl TextField {
     /// caller knows what it set.
     pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.content = text.into();
+        self.completion = None;
+        self.wrote = false;
         self.selected_range = self.content.len()..self.content.len();
         self.selection_reversed = false;
         self.marked_range = None;
@@ -756,6 +809,8 @@ impl TextField {
                 .collect::<Vec<_>>()
                 .join(" ");
             self.insert(line.trim(), window, cx);
+            // Before who listens hears of the change.
+            self.wrote = false;
         }
     }
 
@@ -910,6 +965,8 @@ impl EntityInputHandler for TextField {
         self.selected_range = caret..caret;
         self.selection_reversed = false;
         self.marked_range = None;
+        self.completion = None;
+        self.wrote = !new_text.is_empty();
         self.hold_caret();
         window.notify_text_input_changed(&self.focus_handle);
         if changed {
@@ -936,6 +993,8 @@ impl EntityInputHandler for TextField {
             (self.content[..range.start].to_owned() + new_text + &self.content[range.end..]).into();
         self.marked_range =
             (!new_text.is_empty()).then(|| range.start..range.start + new_text.len());
+        self.completion = None;
+        self.wrote = !new_text.is_empty();
 
         let inserted_start = self.offset_to_utf16(range.start);
         let inserted_length = new_text.encode_utf16().count();
@@ -1296,6 +1355,18 @@ mod tests {
         assert_eq!(masked_offset(text, 1), MASK.len());
         assert_eq!(masked_offset(text, 3), MASK.len());
         assert_eq!(masked_offset(text, 4), 2 * MASK.len());
+    }
+
+    #[test]
+    fn a_completion_is_typed_once_it_is_no_longer_selected() {
+        let text = "github.com";
+        assert_eq!(typed_part(text, &(2..10), Some(2)), "gi");
+        // Kept, moved into, or selected with the rest.
+        assert_eq!(typed_part(text, &(10..10), Some(2)), text);
+        assert_eq!(typed_part(text, &(2..2), Some(2)), text);
+        assert_eq!(typed_part(text, &(0..10), Some(2)), text);
+        // A selection the user made completes nothing.
+        assert_eq!(typed_part(text, &(2..10), None), text);
     }
 
     #[test]

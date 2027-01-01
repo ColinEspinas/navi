@@ -4806,6 +4806,13 @@ impl Shell {
             });
         }
         let mut suggested = Vec::new();
+        let now = now();
+        // The site whose name is being typed: the field shows the rest of
+        // it, and Enter goes there.
+        let completion = (listing == Listing::Places
+            && self.command_bar.read(cx).takes_completion(cx))
+        .then(|| suggest::completion(&text, self.browser.read(cx).history(), now))
+        .flatten();
         // The rows the mods add, and which of them cannot run here now.
         let palette = self.browser.read(cx).mods().mods().palette();
         let idle = self.idle_mods(cx);
@@ -4828,11 +4835,12 @@ impl Shell {
                     session: &self.session,
                     history: shared.history(),
                     search: shared.search(),
-                    now: now(),
+                    now,
                     palette: &palette,
                     closed_windows: &closed_windows,
                     elsewhere: &elsewhere,
                     filling: self.filling(),
+                    completion: completion.as_ref(),
                 };
                 let rows = suggest::suggestions(&text, &sources, SUGGESTIONS);
                 self.ask_search_engine(&text, cx);
@@ -4853,6 +4861,10 @@ impl Shell {
         self.command_bar.update(cx, |bar, cx| {
             bar.set_idle(idle);
             bar.set_note(None, cx);
+            bar.complete(
+                completion.as_ref().map_or("", |site| site.rest.as_str()),
+                cx,
+            );
             bar.offer(rows, cx);
             bar.offer_after(suggested, cx);
         });
